@@ -1,0 +1,75 @@
+# TileRack demo: basic tiling tour (run with tools\demo.ps1 -Script docs\demo\basic.txt)
+reset
+size 1600 900
+wait 800
+shot 00-empty
+load FabFilter Pro-Q 4
+settle
+wait 800
+shot 01-one-window
+load FabFilter Pro-C 3
+settle
+wait 800
+shot 02-two-windows
+load FabFilter Pro-L 2
+settle
+wait 800
+shot 03-three-windows
+load FabFilter Saturn 2
+settle
+wait 1200
+shot 04-four-windows
+dispatch togglesplit
+settle
+wait 600
+shot 05-togglesplit
+dispatch movefocus l
+settle
+shot 06-movefocus-left
+dispatch setlayout master
+settle
+wait 800
+shot 07-master
+dispatch setlayout dwindle
+settle
+dispatch togglefloating
+settle
+wait 800
+shot 08-floating
+dispatch togglefloating
+settle
+dispatch fullscreen 1
+settle
+wait 800
+shot 09-maximize
+dispatch fullscreen 1
+settle
+dispatch movetoworkspace 2
+settle
+wait 800
+shot 10-workspace-2
+dispatch workspace 1
+settle
+wait 600
+shot 11-back-to-1
+overlay launcher pro
+wait 900
+shot 12-launcher
+overlay help
+wait 900
+shot 13-help
+overlay rack
+wait 900
+shot 14-rack
+overlay config
+wait 900
+shot 15-config
+overlay close
+wait 400
+key ALT+RETURN
+wait 900
+shot 16-launcher-via-key
+key ESCAPE
+wait 400
+shot 17-final
+quit

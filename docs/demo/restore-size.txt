@@ -1,0 +1,50 @@
+# TileRack demo: hosted editors go back to their natural size before they are deleted (docs/SPEC.md 8.3).
+# Resizable plugins like FabFilter's remember their last editor size in every host; after closing a tile the plugin
+# must still open at its own size. Compare "natural" in the fitinfo lines before closing and after reloading.
+reset
+size 1600 900
+wait 600
+log === first load (natural = the plugin's remembered size)
+load FabFilter Pro-C 3
+settle
+wait 2000
+fitinfo
+shot 01-pro-c-full-tile
+load FabFilter Pro-Q 4
+settle
+wait 2000
+fitinfo
+shot 02-two-tiles
+size 1100 650
+settle
+wait 2500
+fitinfo
+shot 03-smaller-tiles
+log === close Pro-Q 4 (focused), then Pro-C 3
+dispatch killactive
+settle
+wait 1500
+fitinfo
+shot 04-pro-q-closed
+dispatch killactive
+settle
+wait 1500
+shot 05-empty
+log === reload: natural must be the same as at the first load
+load FabFilter Pro-C 3
+settle
+wait 2000
+fitinfo
+load FabFilter Pro-Q 4
+settle
+wait 2000
+fitinfo
+shot 06-reloaded
+log === second Pro-Q 4 while the first is tiled: it opens at the first one's tile size, natural must stay 1556x379
+load FabFilter Pro-Q 4
+settle
+wait 2000
+fitinfo
+shot 07-second-pro-q
+log === quit with all plugins open and tiled (whole editor teardown)
+quit

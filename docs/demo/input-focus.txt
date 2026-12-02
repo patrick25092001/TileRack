@@ -1,0 +1,74 @@
+# TileRack demo (qa-input): where the Win32 keyboard focus goes when plugins load, toasts appear and overlays
+# open/close, and that keys reach the focused plugin / panel afterwards.
+reset
+size 1600 900
+move 1500 800
+wait 600
+focustrace on
+log --- load Pro-Q 4
+load FabFilter Pro-Q 4
+settle
+focusinfo
+log --- load kHs Gain
+load kiloHearts kHs Gain
+settle
+focusinfo
+log --- toast
+dispatch notify focus test toast
+wait 500
+focusinfo
+log --- open rack
+key ALT+R
+wait 600
+focusinfo
+log --- toast while the rack is open
+dispatch notify toast while the rack is open
+wait 500
+focusinfo
+key DOWN
+wait 300
+shot 01-rack-after-toast-down
+key ESCAPE
+wait 400
+focusinfo
+log --- click into Pro-Q 4
+click 400 500
+wait 400
+focusinfo
+log --- ALT+2 ALT+1
+key ALT+2
+wait 400
+log (on the empty workspace 2: where do plain keys go?)
+focusinfo
+key ALT+1
+wait 400
+focusinfo
+log --- launcher after a plugin had focus
+key ALT+RETURN
+wait 500
+focusinfo
+type pro-c
+wait 400
+shot 02-launcher-typed
+key ESCAPE
+wait 400
+log (launcher closed: the keyboard goes back to the plugin that had it)
+focusinfo
+log --- launcher loads a plugin: the new plugin is the focused window, the keyboard must not go back to Pro-Q 4
+key ALT+RETURN
+wait 500
+type khs filter
+wait 300
+key RETURN
+settle
+wminfo
+focusinfo
+log --- killactive of the plugin that has the keyboard
+click 1150 450
+wait 400
+focusinfo
+key ALT+Q
+settle
+focusinfo
+focustrace off
+quit

@@ -1,0 +1,40 @@
+# TileRack demo: fitting plugin editors into small tiles (resizable editors with a minimum size get scaled down)
+reset
+size 1600 900
+wait 600
+load FabFilter Pro-Q 4
+load FabFilter Pro-C 3
+load FabFilter Pro-L 2
+load FabFilter Saturn 2
+settle
+wait 1500
+fitinfo
+shot 01-four-dwindle
+dispatch setlayout master
+settle
+wait 1500
+fitinfo
+shot 02-master
+dispatch setlayout dwindle
+settle
+size 900 560
+settle
+wait 2000
+fitinfo
+shot 03-four-900x560
+dispatch killactive
+settle
+wait 1500
+fitinfo
+shot 04-three-900x560
+# Pan the clipped Pro-C 3 (top right tile) with its scroll strips: right, then down.
+drag 540 283 840 283
+drag 872 84 872 230
+wait 400
+shot 04b-pro-c-panned
+size 1600 900
+settle
+wait 2000
+fitinfo
+shot 05-three-1600-rescaled
+quit

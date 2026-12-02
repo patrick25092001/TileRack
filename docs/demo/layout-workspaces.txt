@@ -1,0 +1,65 @@
+# qa-layout: workspace slides (mid-slide frames), special workspace, killactive close animation.
+reset
+size 1600 900
+wait 600
+load FabFilter Pro-Q 4
+load FabFilter Pro-C 3
+settle
+dispatch movetoworkspacesilent 2
+settle
+wait 900
+wminfo
+shot 01-ws1-one-left
+dispatch workspace 2
+wait 20
+shotnow 02-slide-to-2-20ms
+settle
+wait 500
+dispatch workspace 1
+wait 60
+shotnow 03-slide-to-1-60ms
+settle
+wait 500
+dispatch workspace 2
+wait 120
+shotnow 04-slide-to-2-120ms
+settle
+wait 600
+wminfo
+shot 05-ws2
+dispatch workspace 1
+settle
+wait 500
+dispatch movetoworkspace special
+wait 40
+shotnow 06-special-slide-in-40ms
+settle
+wait 700
+wminfo
+shot 07-special-shown
+dispatch togglespecialworkspace
+wait 40
+shotnow 08-special-hiding-40ms
+settle
+wait 700
+wminfo
+shot 09-special-hidden-ws1-empty
+dispatch workspace 2
+settle
+wait 400
+dispatch togglespecialworkspace
+settle
+wait 700
+wminfo
+shot 10-special-over-ws2
+dispatch togglespecialworkspace
+settle
+wait 500
+dispatch killactive
+wait 50
+shotnow 11-killactive-ring-50ms
+settle
+wait 700
+wminfo
+shot 12-after-kill
+quit

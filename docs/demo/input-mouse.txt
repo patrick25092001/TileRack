@@ -1,0 +1,72 @@
+# TileRack demo (qa-input): real mouse input - click to focus, focus follows mouse, ALT mouse binds (move / resize)
+# on TileRack's own areas vs. over a plugin's UI, ALT + wheel workspace binds, and keys after ALT binds.
+reset
+size 1600 900
+move 1500 800
+wait 300
+load FabFilter Pro-Q 4
+settle
+load FabFilter Pro-C 3
+settle
+loadfloat kiloHearts kHs Gain
+settle
+move 1500 800
+wait 300
+focustrace on
+wminfo
+shot 00-layout
+# --- click to focus: into Pro-Q 4's plugin area
+click 400 450
+wait 400
+wminfo
+focusinfo
+# --- ALT binds while the plugin has the keyboard: no menu mode, the keyboard stays in the plugin
+key ALT+2
+wait 400
+key ALT+1
+settle
+focusinfo
+# --- focus follows mouse: over Pro-C 3, then back over Pro-Q 4
+move 1200 500
+wait 400
+wminfo
+move 400 600
+wait 400
+wminfo
+focusinfo
+shot 01-ffm-back-on-proq
+# --- ALT + drag on a title bar moves the tiled window (drop on the other side)
+drag 300 65 1200 450 ALT
+settle
+wminfo
+shot 02-alt-drag-title-swapped
+# --- ALT + drag over a plugin's UI belongs to the plugin (default input:mouse_binds_over_plugins = false)
+drag 1200 500 1200 420 ALT
+settle
+wminfo
+shot 03-alt-drag-over-plugin
+# --- floating window (kHs Gain at 400,206 236x215): ALT + drag on its title bar moves it, ALT + right-drag on the
+# right half of its title bar resizes it from the top-right corner
+drag 440 216 300 500 ALT
+settle
+wminfo
+drag 385 500 505 470 right ALT
+settle
+wminfo
+shot 04-float-moved-resized
+# --- ALT + wheel over the bar / a desktop gap: rate limited (2 fast notches -> 1 step: e+1 = ws 2; 2 steps = ws 1)
+dispatch movetoworkspacesilent 2
+settle
+wheel 600 16 down 2 ALT
+wait 700
+wminfo
+wheel 800 500 up ALT
+wait 700
+wminfo
+# --- ALT + wheel over a plugin's UI goes to the plugin (no workspace change)
+wheel 400 500 down ALT
+wait 600
+wminfo
+focusinfo
+focustrace off
+quit

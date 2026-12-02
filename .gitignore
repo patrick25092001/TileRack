@@ -1,0 +1,8 @@
+build/
+dist/
+external/
+test-output/
+*.user
+.vs/
+.claude/
+docs/progress/

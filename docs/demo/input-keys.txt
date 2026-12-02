@@ -1,0 +1,159 @@
+# TileRack demo (qa-input): every default keyboard bind group with real SendInput keys through the WH_GETMESSAGE hook.
+# Uses the binds of the config in %APPDATA%\TileRack\tilerack.conf (ALT = $mainMod). wminfo after each step checks
+# the result numerically; focusinfo shows who has the keyboard and whether a lone ALT release left menu mode on.
+reset
+size 1600 900
+move 1500 800
+wait 600
+load FabFilter Pro-Q 4
+settle
+load FabFilter Pro-C 3
+settle
+load kiloHearts kHs Gain
+settle
+# park the mouse on an empty part of the bar: a (physical) mouse jiggle over a frame would move the WM focus there
+# (focus follows mouse) and undo the keyboard binds under test
+move 1100 16
+wait 300
+wminfo
+focusinfo
+shot 00-three
+# --- movefocus
+key ALT+left
+wait 200
+key ALT+up
+wait 200
+wminfo
+focusinfo
+key ALT+right
+wait 200
+wminfo
+# --- movewindow
+key ALT+SHIFT+left
+settle
+wminfo
+shot 01-movewindow-left
+# --- resizeactive (binde): one press, then a held key (7 key-downs = 6 auto-repeats)
+key ALT+CTRL+right
+settle
+wminfo
+key ALT+CTRL+right repeat 7
+settle
+wminfo
+shot 02-resize-held
+# --- plain bind held: ALT+period held must move the chain slot once only
+key ALT+period repeat 6
+settle
+log chain after held ALT+period (one step expected)
+wminfo
+shot 03-chainmove-held
+key ALT+comma
+wait 300
+key ALT+bracketright
+wait 300
+wminfo
+key ALT+bracketleft
+wait 300
+wminfo
+# --- workspaces
+key ALT+2
+settle
+wminfo
+shot 04-ws2
+key ALT+1
+settle
+key ALT+SHIFT+3
+settle
+wminfo
+shot 05-moved-to-3
+key ALT+3
+settle
+wminfo
+key ALT+1
+settle
+# --- togglefloating / fullscreen / maximize
+key ALT+V
+settle
+wminfo
+shot 06-floating
+key ALT+V
+settle
+key ALT+F
+settle
+wminfo
+shot 07-fullscreen
+key ALT+F
+settle
+key ALT+M
+settle
+wminfo
+shot 08-maximize
+key ALT+M
+settle
+# --- after the ALT binds: no menu mode, focus still on a window of ours
+focusinfo
+# --- groups: togglegroup, then a new plugin joins (group:auto_group), changegroupactive
+key ALT+G
+settle
+load kiloHearts kHs Filter
+settle
+wminfo
+shot 09-group-two
+key ALT+W
+settle
+wminfo
+key ALT+SHIFT+W
+settle
+wminfo
+shot 10-group-back
+key ALT+G
+settle
+# --- special workspace
+key ALT+SHIFT+S
+settle
+wminfo
+key ALT+S
+settle
+wminfo
+shot 11-special-shown
+key ALT+S
+settle
+wminfo
+# --- killactive
+key ALT+Q
+settle
+wminfo
+shot 12-killactive
+# --- reload
+key ALT+SHIFT+R
+wait 600
+shot 13-reload
+# --- exec binds open overlays; Escape closes; the same bind toggles
+key ALT+RETURN
+wait 600
+shot 14-launcher
+key ESCAPE
+wait 400
+key ALT+D
+wait 500
+key ALT+D
+wait 400
+focusinfo
+key ALT+R
+wait 600
+shot 15-rack
+key ESCAPE
+wait 400
+key ALT+F1
+wait 600
+shot 16-help
+key ESCAPE
+wait 400
+key ALT+C
+wait 700
+shot 17-config
+key ESCAPE
+wait 400
+focusinfo
+shot 18-all-closed
+quit

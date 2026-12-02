@@ -1,0 +1,3 @@
+# Author e-mail addresses that may appear in the public git history (tools/release.ps1 doesn't warn about these).
+# One address per line; everything after # is a comment.
+patrick.peschel_2001@gmx.de

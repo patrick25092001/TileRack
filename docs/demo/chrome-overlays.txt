@@ -1,0 +1,99 @@
+# TileRack demo: overlays + notifications at 1600x900 (qa-chrome). Real keyboard input through the hook.
+reset
+size 1600 900
+wait 600
+load FabFilter Pro-Q 4
+settle
+load FabFilter Pro-C 3
+settle
+load kiloHearts kHs Gain
+settle
+dispatch bypass
+load kiloHearts kHs Filter
+settle
+dispatch mix 60
+dispatch gain -3.5
+wait 600
+# launcher
+key ALT+RETURN
+wait 800
+shot 01-launcher-empty
+type pro
+wait 500
+shot 02-launcher-query
+key DOWN
+key DOWN
+wait 300
+shot 03-launcher-arrows
+key TAB
+wait 400
+shot 04-launcher-tab-effects
+key TAB
+wait 400
+shot 05-launcher-tab-instruments
+key TAB
+key TAB
+wait 300
+key RETURN
+settle
+wait 800
+shot 06-launcher-enter-loaded
+key ALT+RETURN
+wait 700
+type >work
+wait 500
+shot 07-launcher-command-mode
+type space 2
+wait 500
+shot 08-launcher-command-run-row
+key ESCAPE
+wait 400
+# help
+key ALT+F1
+wait 800
+shot 09-help
+type work
+wait 500
+shot 10-help-filtered
+key ESCAPE
+wait 400
+# rack
+key ALT+R
+wait 800
+shot 11-rack
+dispatch learn
+wait 600
+shot 12-rack-learn
+dispatch learn cancel
+wait 400
+key ESCAPE
+wait 400
+# config editor
+key ALT+C
+wait 900
+shot 13-config
+key CTRL+HOME
+type bogus_key = 1
+key RETURN
+type general:gaps_in = abc
+key RETURN
+wait 1200
+shot 14-config-errors
+key ESCAPE
+wait 400
+# notifications
+dispatch notify Plugin scan finished: 214 plugins
+wait 200
+dispatch frobnicate
+wait 200
+dispatch notify A much longer notification text that has to wrap onto a second and maybe a third line to check the word wrapping and the icon alignment
+wait 60
+shotnow 15-toasts-sliding
+wait 300
+dispatch notify Plugin scan finished: 214 plugins
+wait 500
+shot 16-toasts-stacked
+dispatch notify Fifth toast pushes the oldest out
+wait 700
+shot 17-toasts-max4
+quit

@@ -1,0 +1,67 @@
+# TileRack demo: chrome driven with the real mouse (qa-chrome): bar buttons, click outside an overlay, rack bypass
+# toggle + mix slider, macro learn by moving a plugin parameter, toast hover / click to dismiss, config syntax colours.
+reset
+size 1600 900
+wait 600
+load kiloHearts kHs Gain
+settle
+load FabFilter Pro-Q 4
+settle
+wminfo
+# bar "+" button opens the launcher, a click outside closes it
+click 1512 16
+wait 800
+shot 01-click-plus-launcher
+click 1300 760
+wait 600
+shot 02-click-outside-closed
+# bar rack button; bypass toggle of row 1 and mix slider of row 2 with the mouse
+click 1535 16
+wait 800
+click 796 315
+wait 400
+drag 881 357 846 357
+wait 400
+shot 03-rack-mouse-bypass-mix
+# learn: arm it in the rack, close, move the kHs Gain value, reopen
+key L
+wait 400
+key ESCAPE
+wait 400
+shot 04-learn-armed-toast
+drag 400 470 400 430
+wait 800
+shot 05-learn-mapped-toast
+key ALT+R
+wait 800
+shot 06-rack-macro-row
+key ESCAPE
+wait 3500
+# toast hover (close icon, timer paused) and click to dismiss
+dispatch notify Hover me: the timer pauses while the mouse is over a toast
+wait 500
+move 1400 96
+wait 4500
+shot 07-toast-hover-kept
+click 1400 96
+wait 500
+shot 08-toast-clicked-away
+move 800 500
+# config syntax colours further down the file
+key ALT+C
+wait 900
+key PGDN
+key PGDN
+wait 500
+shot 09-config-colours-sections
+key PGDN
+key PGDN
+key PGDN
+key PGDN
+key PGDN
+wait 500
+shot 10-config-colours-binds
+key ESCAPE
+wait 300
+dispatch unmap 1
+quit

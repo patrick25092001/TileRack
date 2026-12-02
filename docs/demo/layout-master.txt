@@ -1,0 +1,66 @@
+# qa-layout: master layout, its orientations and layoutmsg.
+reset
+size 1600 900
+wait 600
+load FabFilter Pro-Q 4
+load FabFilter Pro-C 3
+load FabFilter Pro-L 2
+load FabFilter Saturn 2
+settle
+wait 900
+dispatch setlayout master
+settle
+wait 900
+wminfo
+shot 01-master-left
+dispatch layoutmsg orientationright
+settle
+wait 900
+wminfo
+shot 02-master-right
+dispatch layoutmsg orientationtop
+settle
+wait 900
+wminfo
+shot 03-master-top
+dispatch layoutmsg orientationbottom
+settle
+wait 900
+wminfo
+shot 04-master-bottom
+dispatch layoutmsg orientationcenter
+settle
+wait 900
+wminfo
+shot 05-master-center
+dispatch layoutmsg orientationleft
+dispatch layoutmsg mfact 0.7
+settle
+wait 900
+wminfo
+shot 06-mfact-07
+dispatch layoutmsg addmaster
+settle
+wait 900
+wminfo
+shot 07-addmaster
+dispatch layoutmsg removemaster
+dispatch layoutmsg mfact exact 0.55
+dispatch layoutmsg cyclenext
+dispatch layoutmsg swapwithmaster
+settle
+wait 900
+wminfo
+shot 08-swapwithmaster
+dispatch layoutmsg cyclenext
+dispatch resizeactive 0 120
+settle
+wait 900
+wminfo
+shot 09-resizeactive-weight
+dispatch setlayout dwindle
+settle
+wait 900
+wminfo
+shot 10-back-to-dwindle
+quit

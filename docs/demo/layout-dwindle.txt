@@ -1,0 +1,74 @@
+# qa-layout: dwindle with 1..6 windows (gaps, borders, focused vs unfocused), then the dwindle dispatchers.
+reset
+size 1600 900
+wait 600
+load FabFilter Pro-Q 4
+settle
+wait 900
+wminfo
+shot 01-one
+load FabFilter Pro-C 3
+settle
+wait 900
+wminfo
+shot 02-two
+load FabFilter Pro-L 2
+wait 90
+shotnow 03a-popin-and-move-90ms
+settle
+wait 900
+wminfo
+shot 03-three
+load FabFilter Saturn 2
+settle
+wait 900
+wminfo
+shot 04-four
+load FabFilter Timeless 3
+settle
+wait 900
+wminfo
+shot 05-five
+load kiloHearts kHs Gain
+settle
+wait 900
+wminfo
+shot 06-six
+dispatch togglesplit
+settle
+wait 700
+wminfo
+shot 07-togglesplit
+dispatch swapsplit
+wait 60
+shotnow 08a-swapsplit-moving-60ms
+settle
+wait 700
+wminfo
+shot 08-swapsplit
+dispatch movefocus l
+settle
+dispatch resizeactive 200 0
+settle
+wait 700
+wminfo
+shot 09-resizeactive
+dispatch movewindow u
+settle
+wait 700
+wminfo
+shot 10-movewindow-u
+dispatch swapwindow l
+settle
+wait 700
+wminfo
+shot 11-swapwindow-l
+dispatch killactive
+dispatch killactive
+dispatch killactive
+dispatch killactive
+settle
+wait 700
+wminfo
+shot 12-two-left
+quit

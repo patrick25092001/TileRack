@@ -1,0 +1,32 @@
+# TileRack demo: fitting non-FabFilter editors (content-scale capable / fixed-size) and Timeless 3 into small tiles
+reset
+size 1600 900
+wait 600
+load Xfer Records Serum 2
+load kiloHearts kHs Gain
+load kiloHearts kHs Filter
+load FabFilter Timeless 3
+settle
+wait 2500
+fitinfo
+shot 01-four-1600
+size 900 560
+settle
+wait 2500
+fitinfo
+shot 02-four-900x560
+size 1600 900
+settle
+wait 2500
+fitinfo
+shot 03-four-1600-again
+dispatch killactive
+settle
+dispatch killactive
+settle
+dispatch killactive
+settle
+wait 2000
+fitinfo
+shot 04-serum-alone
+quit

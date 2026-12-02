@@ -1,0 +1,53 @@
+# qa-layout: split dragging, title-bar drag & drop with the drop preview, double-click maximize.
+reset
+size 1600 900
+wait 600
+load FabFilter Pro-Q 4
+load FabFilter Pro-C 3
+load FabFilter Pro-L 2
+settle
+wait 900
+wminfo
+shot 01-three
+# drag the vertical gap between Pro-Q 4 and the right column to the right (held: live resize)
+drag 800 400 1000 400 hold
+shotnow 02-split-drag-held
+release
+settle
+wait 900
+wminfo
+shot 03-split-dropped
+# drag the horizontal gap between Pro-C 3 and Pro-L 2 up
+drag 1290 466 1290 300
+settle
+wait 900
+wminfo
+shot 04-hsplit-dragged
+# title-bar drag of Pro-L 2 onto the left edge of Pro-Q 4 -> "insert left" preview
+drag 1200 320 150 450 hold
+shotnow 05-drop-preview-insert-left
+release
+settle
+wait 900
+wminfo
+shot 06-inserted-left
+# title-bar drag of Pro-C 3 onto the centre of Pro-L 2 -> "swap"
+drag 1300 67 250 450 hold
+shotnow 07-drop-preview-swap
+release
+settle
+wait 900
+wminfo
+shot 08-swapped
+# double-click a title bar: maximize, double-click again: back
+dblclick 700 67
+settle
+wait 900
+wminfo
+shot 09-dblclick-maximized
+dblclick 700 67
+settle
+wait 900
+wminfo
+shot 10-dblclick-restored
+quit

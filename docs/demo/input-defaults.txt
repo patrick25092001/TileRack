@@ -1,0 +1,55 @@
+# TileRack demo (qa-input): the binds added by fix-core / fix-ui, run with a FRESH DEFAULT config (the user's config
+# is backed up, removed for the run so TileRack writes the defaults, and restored byte for byte afterwards):
+# ALT+H help (splash hint), ALT+T layout toggle, ALT+CTRL+SHIFT+arrow moveintogroup, ALT+SHIFT+G moveoutofgroup,
+# ALT+Q killactive toast naming ALT + SHIFT + T, ALT+SHIFT+T reopenclosed.
+reset
+size 1600 900
+move 1500 800
+wait 800
+shot 00-splash-hints
+load FabFilter Pro-Q 4
+settle
+load kiloHearts kHs Gain
+settle
+move 1100 16
+wait 300
+wminfo
+# --- ALT+T: setlayout toggle (dwindle <-> master)
+key ALT+T
+settle
+wminfo
+shot 01-alt-t-master
+key ALT+T
+settle
+wminfo
+# --- ALT+H: help
+key ALT+H
+wait 700
+shot 02-alt-h-help
+key ESCAPE
+wait 400
+# --- groups: kHs Gain becomes a group, Pro-Q 4 moves into it from the left, then out again
+key ALT+G
+settle
+key ALT+left
+wait 300
+wminfo
+key ALT+CTRL+SHIFT+right
+settle
+wminfo
+shot 03-moveintogroup
+key ALT+SHIFT+G
+settle
+wminfo
+key ALT+G
+settle
+# --- killactive + reopenclosed
+key ALT+Q
+settle
+wminfo
+shot 04-closed-toast
+key ALT+SHIFT+T
+settle
+wminfo
+shot 05-reopened
+quit

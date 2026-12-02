@@ -1,0 +1,68 @@
+# TileRack demo: the bar (qa-chrome). Modules, routing variants, bypassed plugin, hover states, 1600 and 900 px.
+reset
+size 1600 900
+wait 800
+shot 00-empty-splash
+load FabFilter Pro-Q 4
+settle
+load FabFilter Pro-C 3
+settle
+dispatch bypass
+load kiloHearts kHs Gain
+settle
+dispatch movetoworkspace 2
+settle
+dispatch workspace 1
+settle
+dispatch focuswindow title:Pro-Q 4
+settle
+wait 800
+shot 01-serial-1600
+dispatch routing parallel
+wait 500
+shot 02-parallel-1600
+dispatch routing workspaces
+wait 500
+shot 03-workspaces-1600
+dispatch routing serial
+wait 400
+move 30 16
+wait 300
+shot 04-hover-ws1
+move 215 16
+wait 1100
+shot 05-hover-title
+move 800 16
+wait 1100
+shot 06-hover-chain
+move 1300 16
+wait 1100
+shot 07-hover-right
+move 1560 16
+wait 1100
+shot 08-hover-button
+move 800 500
+dispatch togglespecialworkspace
+settle
+wait 300
+shot 09-special
+dispatch togglespecialworkspace
+settle
+size 900 560
+wait 1200
+shot 10-serial-900
+dispatch routing workspaces
+wait 500
+shot 11-workspaces-900
+dispatch routing parallel
+wait 500
+shot 12-parallel-900
+dispatch routing serial
+wait 300
+dispatch workspace 2
+settle
+wait 400
+shot 13-ws2-900
+dispatch workspace 1
+settle
+quit

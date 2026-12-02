@@ -1,0 +1,29 @@
+# TileRack demo (qa-input): ALT binds while a JUCE-based plugin (Serum 2, which installs its own message hook when its
+# view attaches) has the keyboard - our hook must still be first (InputHook::bringToFront).
+reset
+size 1600 900
+move 1500 800
+wait 300
+load kiloHearts kHs Gain
+settle
+load Xfer Records Serum 2
+settle
+wait 2500
+focustrace on
+wminfo
+click 1100 500
+wait 400
+focusinfo
+key ALT+2
+wait 500
+wminfo
+key ALT+1
+settle
+wminfo
+focusinfo
+key ALT+left
+wait 400
+wminfo
+shot 01-serum-binds
+focustrace off
+quit

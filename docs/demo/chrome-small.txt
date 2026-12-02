@@ -1,0 +1,77 @@
+# TileRack demo: bar, overlays and notifications at a 900x560 editor (qa-chrome). Also checks single key presses
+# inside panels (config typing, rack Space/L) - each key must act exactly once.
+reset
+size 900 560
+wait 800
+shot 00-splash
+load FabFilter Pro-Q 4
+settle
+load kiloHearts kHs Gain
+settle
+dispatch bypass
+load FabFilter Pro-C 3
+settle
+wait 600
+shot 01-bar-three
+key ALT+RETURN
+wait 800
+shot 02-launcher-empty
+type sat
+wait 500
+shot 03-launcher-query
+key ESCAPE
+wait 300
+key ALT+RETURN
+wait 600
+type >move
+wait 500
+shot 04-launcher-command
+key ESCAPE
+wait 300
+key ALT+F1
+wait 800
+shot 05-help
+key ESCAPE
+wait 300
+key ALT+R
+wait 800
+shot 06-rack
+key DOWN
+key SPACE
+wait 600
+shot 07-rack-space-bypass
+key SPACE
+key L
+wait 600
+shot 08-rack-L-learn
+key L
+wait 400
+key ESCAPE
+wait 300
+key ALT+C
+wait 900
+shot 09-config
+key CTRL+HOME
+type abc = 1
+key RETURN
+wait 1200
+shot 10-config-typed-once
+key CTRL+Z
+key CTRL+Z
+wait 800
+shot 11-config-undo
+key ESCAPE
+wait 300
+dispatch notify First: the scan found 3 new plugins
+dispatch frobnicate
+dispatch notify A longer message that has to wrap onto two or three lines in the narrow editor
+dispatch notify First: the scan found 3 new plugins
+wait 700
+shot 12-toasts
+dispatch killactive
+dispatch killactive
+dispatch killactive
+settle
+wait 400
+shot 13-empty-again
+quit

@@ -1,0 +1,33 @@
+# TileRack demo (qa-input): ALT + arrow binds with the keyboard on the editor (no plugin focused), vs. the dispatcher.
+reset
+size 1600 900
+move 1500 800
+wait 600
+load FabFilter Pro-Q 4
+settle
+load FabFilter Pro-C 3
+settle
+load kiloHearts kHs Gain
+settle
+move 1100 16
+wait 300
+focustrace on
+wminfo
+focusinfo
+key ALT+left
+wait 400
+wminfo
+dispatch movefocus l
+wait 400
+wminfo
+key ALT+right
+wait 400
+wminfo
+key ALT+B
+wait 400
+key ALT+up
+wait 400
+wminfo
+focusinfo
+focustrace off
+quit

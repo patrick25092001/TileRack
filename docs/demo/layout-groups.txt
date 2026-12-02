@@ -1,0 +1,44 @@
+# qa-layout: groups with the tab bar (togglegroup, moveintogroup, changegroupactive, moveoutofgroup).
+reset
+size 1600 900
+wait 600
+load FabFilter Pro-Q 4
+load FabFilter Pro-C 3
+load FabFilter Pro-L 2
+settle
+wait 900
+wminfo
+shot 01-three
+dispatch togglegroup
+settle
+wait 900
+wminfo
+shot 02-togglegroup
+dispatch movefocus l
+settle
+dispatch moveintogroup r
+settle
+wait 900
+wminfo
+shot 03-moveintogroup
+dispatch changegroupactive b
+settle
+wait 900
+wminfo
+shot 04-changegroupactive-b
+dispatch changegroupactive 1
+settle
+wait 900
+wminfo
+shot 05-changegroupactive-1
+dispatch moveoutofgroup
+settle
+wait 900
+wminfo
+shot 06-moveoutofgroup
+dispatch togglegroup
+settle
+wait 900
+wminfo
+shot 07-dissolved
+quit

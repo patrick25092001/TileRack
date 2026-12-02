@@ -1,0 +1,72 @@
+# qa-layout: floating (z-order above tiled, moveactive, centerwindow), fullscreen 0 / 1, pseudo.
+reset
+size 1600 900
+wait 600
+load FabFilter Pro-Q 4
+load FabFilter Pro-C 3
+load kiloHearts kHs Gain
+settle
+wait 900
+wminfo
+shot 01-three-khs-pseudo
+dispatch pseudo
+settle
+wait 900
+wminfo
+shot 02-pseudo-off
+dispatch pseudo
+settle
+dispatch movefocus l
+dispatch togglefloating
+settle
+# FabFilter editors start at their last-used (global) size: make the floating size deterministic
+dispatch resizeactive exact 760 560
+dispatch centerwindow
+settle
+wait 900
+wminfo
+shot 03-floating
+dispatch moveactive -300 -150
+settle
+wait 900
+wminfo
+shot 04-moveactive
+dispatch resizeactive -200 -100
+settle
+wait 900
+wminfo
+shot 05-resizeactive-floating
+dispatch centerwindow
+settle
+wait 900
+wminfo
+shot 06-centerwindow
+# resize_on_border, grabbing the floating frame's ring itself (a native ring window forwards to the desktop)
+drag 519 466 419 466
+settle
+wait 600
+wminfo
+shot 06b-border-resized-left
+dispatch focuswindow title:Pro-C
+settle
+wait 600
+wminfo
+shot 07-tiled-focused-float-stays-on-top
+dispatch fullscreen 0
+settle
+wait 900
+wminfo
+shot 08-fullscreen-0
+dispatch fullscreen 0
+settle
+dispatch fullscreen 1
+settle
+wait 900
+wminfo
+shot 09-fullscreen-1
+dispatch fullscreen 1
+settle
+wait 900
+wminfo
+shot 10-back
+quit

@@ -1,0 +1,39 @@
+# TileRack demo (qa-input): keyboard focus of the overlay panels (rack, help, config) with toasts popping up.
+reset
+size 1600 900
+wait 600
+load kiloHearts kHs Gain
+settle
+load FabFilter Pro-Q 4
+settle
+focustrace on
+key ALT+R
+wait 600
+focusinfo
+shot 01-rack-open
+dispatch notify toast while the rack is open
+wait 500
+focusinfo
+key DOWN
+wait 300
+key DOWN
+wait 300
+shot 02-rack-down-after-toast
+key ESCAPE
+wait 400
+key ALT+F1
+wait 700
+focusinfo
+type gain
+wait 300
+shot 03-help-typed
+key ESCAPE
+wait 400
+key ALT+C
+wait 900
+focusinfo
+shot 04-config-open
+key ESCAPE
+wait 400
+focustrace off
+quit
