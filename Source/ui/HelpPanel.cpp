@@ -51,8 +51,8 @@ int groupIndexFor (const juce::String& dispatcher)
     static const juce::StringArray spaces  { "workspace", "movetoworkspace", "movetoworkspacesilent",
                                              "togglespecialworkspace" };
     static const juce::StringArray layout  { "togglesplit", "swapsplit", "setlayout", "layoutmsg" };
-    static const juce::StringArray rack    { "bypass", "mix", "gain", "routing", "chainmove", "chainorder", "learn",
-                                             "unmap" };
+    static const juce::StringArray rack    { "bypass", "mix", "gain", "routing", "wire", "unwire", "wiring", "chainmove",
+                                             "chainorder", "learn", "unmap", "on", "rackname", "showplugin" };
 
     if (launch.contains (dispatcher))   return 0;
     if (focus.contains (dispatcher))    return 1;

@@ -305,6 +305,23 @@ namespace
     }
 }
 
+RackArgument splitRackArgument (const juce::String& args)
+{
+    const auto text = args.trim();
+
+    if (! text.startsWithChar ('@'))
+        return { {}, text };
+
+    auto quoted = false;
+    int end = 1;
+
+    while (end < text.length() && (quoted || ! juce::String (" \t,").containsChar (text[end])))
+        if (text[end++] == '"')
+            quoted = ! quoted;
+
+    return { text.substring (1, end).removeCharacters ("\"").trim(), text.substring (end).trimCharactersAtStart (" \t,") };
+}
+
 juce::String describeDispatcher (const juce::String& dispatcherIn, const juce::String& argsIn)
 {
     const auto d = dispatcherIn.trim().toLowerCase();
@@ -315,9 +332,15 @@ juce::String describeDispatcher (const juce::String& dispatcherIn, const juce::S
     {
         const auto cmd = a.upToFirstOccurrenceOf (" ", false, false);
 
-        if (cmd == "launcher")             return "open the launcher";
+        if (cmd == "launcher")
+        {
+            const auto rack = splitRackArgument (args.fromFirstOccurrenceOf (" ", false, false)).rack;
+            return rack.isEmpty() ? juce::String ("open the launcher") : "load a plugin into " + rack;
+        }
+
         if (cmd == "help")                 return a.contains ("about") ? "about TileRack" : "show keybinds";
         if (cmd == "rack")                 return "rack & macros";
+        if (cmd == "wiring")               return a.endsWith (" project") ? "wire the racks of all tracks" : "wire the plugins";
         if (cmd == "config")               return "edit the config";
         if (cmd == "scan" || cmd == "rescan") return "rescan plugins";
         return "run " + args;
@@ -373,7 +396,45 @@ juce::String describeDispatcher (const juce::String& dispatcherIn, const juce::S
     }
 
     if (d == "routing")
-        return a == "next" ? "next routing mode" : "routing " + args;
+        return a == "next" ? "next routing mode" : a == "prev" ? "previous routing mode" : "routing " + args;
+
+    if (d == "wire" || d == "unwire")
+    {
+        juce::StringArray t;
+        t.addTokens (args, " ,", {});
+        t.removeEmptyStrings();
+
+        if (t.size() < 2)
+            return d == "wire" ? "connect two plugins" : "disconnect two plugins";
+
+        const auto type = t.size() > 2 ? " (" + t[2].toLowerCase() + ")" : juce::String();
+        return (d == "wire" ? "wire " : "unwire ") + t[0] + " to " + t[1] + type;
+    }
+
+    if (d == "wiring")
+    {
+        if (a == "reset")    return "rewire as a serial chain";
+        if (a == "clear")    return "remove all wires";
+        if (a == "arrange")  return "arrange the wiring editor";
+    }
+
+    if (d == "on")
+    {
+        const auto t = splitRackArgument (args.startsWithChar ('@') ? args : "@" + args);
+        const auto& line = t.rest;
+
+        if (t.rack.isEmpty() || line.isEmpty())
+            return "run a dispatcher in another rack";
+
+        return t.rack + ": " + describeDispatcher (line.upToFirstOccurrenceOf (" ", false, false),
+                                                   line.fromFirstOccurrenceOf (" ", false, false).trim());
+    }
+
+    if (d == "rackname")
+        return args.trim().isEmpty() ? juce::String ("name the rack like its track") : "name the rack " + args;
+
+    if (d == "showplugin")
+        return "show the editor of " + args.upToFirstOccurrenceOf (" ", false, false);
 
     if (d == "chainmove" || d == "chainfocus")
     {
@@ -420,7 +481,13 @@ const std::vector<DispatcherInfo>& getKnownDispatchers()
         { "bypass",                 "[all | none]",                 "toggle bypass" },
         { "mix",                    "<0..100>",                     "dry/wet of the focused plugin" },
         { "gain",                   "<dB>",                         "output trim of the focused plugin" },
-        { "routing",                "<serial | parallel | workspaces | next>", "how plugins are wired" },
+        { "routing",                "<serial | parallel | workspaces | wired | next | prev>", "how plugins are wired" },
+        { "wire",                   "<from> <to> [audio | sidechain | midi]", "connect: in, sc, out, id:N, focused, @rack/id:N" },
+        { "unwire",                 "<from> <to> [audio | sidechain | midi | all]", "remove the wires between two" },
+        { "wiring",                 "<reset | clear | arrange>",    "serial chain / no wires / tidy up the editor" },
+        { "on",                     "<@rack> <dispatcher> [args]",  "run it in another rack of the project" },
+        { "rackname",               "[name]",                       "name this rack (nothing: like its track)" },
+        { "showplugin",             "<id:N>",                       "show a plugin's editor" },
         { "chainmove",              "<+1 | -1>",                    "move the plugin in the chain" },
         { "chainfocus",             "<+1 | -1>",                    "focus the next plugin in the chain" },
         { "learn",                  "[macro 1..64 | cancel]",       "map a macro to the next touched parameter" },
@@ -428,7 +495,7 @@ const std::vector<DispatcherInfo>& getKnownDispatchers()
         { "reload",                 "",                             "reload tilerack.conf" },
         { "rescan",                 "",                             "rescan all plugins" },
         { "notify",                 "<text>",                       "show a notification" },
-        { "exec",                   "<launcher | help [about] | rack | config | scan>", "open a panel" },
+        { "exec",                   "<launcher [@rack] | help [about] | rack | wiring [project] | config | scan>", "open a panel" },
         { "togglebar",              "",                             "show / hide the bar" },
 
         // window manager

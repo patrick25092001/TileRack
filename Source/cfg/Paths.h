@@ -10,7 +10,8 @@
 namespace tr::cfg
 {
 
-/** %APPDATA%\TileRack (created on demand). Tests may redirect it with setDataDirectoryOverride. */
+/** %APPDATA%\TileRack (created on demand). Tests may redirect it with setDataDirectoryOverride or, for
+    plugins built with TILERACK_DEV_TOOLS, from outside with the environment variable TILERACK_DATA_DIR (an absolute path). */
 juce::File getDataDirectory();
 
 /** getDataDirectory()/tilerack.conf */

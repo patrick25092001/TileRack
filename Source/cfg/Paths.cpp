@@ -30,6 +30,13 @@ juce::File getDataDirectory()
         dir = overrideDirectory();
     }
 
+   #if TILERACK_DEV_TOOLS
+    // Tests that load the finished plugins can't call setDataDirectoryOverride in them.
+    if (dir == juce::File())
+        if (const auto path = juce::SystemStats::getEnvironmentVariable ("TILERACK_DATA_DIR", {}); juce::File::isAbsolutePath (path))
+            dir = juce::File (path);
+   #endif
+
     if (dir == juce::File())
         dir = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("TileRack");
 

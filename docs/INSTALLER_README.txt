@@ -4,9 +4,10 @@ TileRack - a tiling window manager for VST3 plugins
 TileRack hosts other VST3 plugins and tiles their editor windows like
 a tiling window manager: workspaces, floating and fullscreen windows,
 tabbed groups, keyboard shortcuts and a plain-text configuration file.
-Audio-wise it is a plugin rack (serial or parallel chains, per-plugin
-bypass/mix/gain, latency compensation, sidechain and MIDI forwarding,
-64 macro parameters for DAW automation).
+Audio-wise it is a plugin rack (serial or parallel chains or your own
+wiring, also between the tracks of a project, per-plugin bypass/mix/
+gain, latency compensation, sidechain and MIDI forwarding, 64 macro
+parameters for DAW automation).
 
 
 WHAT GETS INSTALLED

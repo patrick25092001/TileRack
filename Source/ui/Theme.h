@@ -64,7 +64,7 @@ struct Theme
 enum class Icon
 {
     power, close, floating, fullscreen, maximize, plus, gear, help, rack, search, warning, group, learn,
-    chevronLeft, chevronRight, chevronUp, chevronDown, grip, serial, parallel, workspaces, plugin, instrument,
+    chevronLeft, chevronRight, chevronUp, chevronDown, grip, serial, parallel, workspaces, wired, plugin, instrument,
     star, starFilled, tempo, cpu, latency, layoutDwindle, layoutMaster, sidechain, missing
 };
 

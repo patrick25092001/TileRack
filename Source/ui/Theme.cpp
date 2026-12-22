@@ -371,6 +371,16 @@ namespace
                 b.roundedRect (13.0f, 13.0f, 8.0f, 8.0f, 1.8f);
                 break;
 
+            case Icon::wired:   // two sources patched into one node
+                b.circle (5.0f, 6.0f, 2.6f);
+                b.circle (5.0f, 18.0f, 2.6f);
+                b.circle (19.0f, 12.0f, 2.6f);
+                b.s().startNewSubPath (7.6f, 6.0f);
+                b.s().cubicTo (12.5f, 6.0f, 11.5f, 12.0f, 16.4f, 12.0f);
+                b.s().startNewSubPath (7.6f, 18.0f);
+                b.s().cubicTo (12.5f, 18.0f, 11.5f, 12.0f, 16.4f, 12.0f);
+                break;
+
             case Icon::plugin:
                 plug (b);
                 break;

@@ -842,12 +842,15 @@ namespace
             if (key == "group:groupbar:col.inactive")           { setGradient (key, value, c.groupInactive); return; }
 
             //== rack
-            if (key == "rack:routing")                          { setChoice (key, value, c.routing, { "serial", "parallel", "workspaces" }); return; }
+            if (key == "rack:routing")                          { setChoice (key, value, c.routing, { "serial", "parallel", "workspaces", "wired" }); return; }
             if (key == "rack:titlebars")                        { setBool (key, value, c.titlebars); return; }
             if (key == "rack:titlebar_height")                  { setInt (key, value, c.titlebarHeight, 12, 100); return; }
             if (key == "rack:fit")                              { setChoice (key, value, c.fit, { "auto", "resize", "center", "scale" }); return; }
             if (key == "rack:auto_pseudo")                      { setBool (key, value, c.autoPseudo); return; }
             if (key == "rack:insert_after_focused")             { setBool (key, value, c.insertAfterFocused); return; }
+            if (key == "rack:auto_wire")                        { setBool (key, value, c.autoWire); return; }
+            if (key == "rack:link")                             { setBool (key, value, c.linkEnabled); return; }
+            if (key == "rack:link_latency")                     { setInt (key, value, c.linkLatency, 0, 65536); return; }
             if (key == "rack:scan_timeout")                     { setInt (key, value, c.scanTimeoutSeconds, 1, 3600); return; }
             if (key == "rack:crash_guard")                      { setBool (key, value, c.crashGuard); return; }
             if (key == "rack:workspaces")                       { setInt (key, value, c.workspaces, 1, wm::kMaxWorkspaces); return; }

@@ -336,10 +336,77 @@ void bringToForeground (juce::Component& component)
     SetForegroundWindow (top);
 }
 
+void* topLevelWindowOf (void* hwnd)
+{
+    return isValid (hwnd) ? GetAncestor (toHwnd (hwnd), GA_ROOT) : nullptr;
+}
+
+juce::Rectangle<int> getWindowBounds (void* hwnd)
+{
+    RECT r {};
+
+    if (! isValid (hwnd) || GetWindowRect (toHwnd (hwnd), &r) == FALSE)
+        return {};
+
+    return juce::Desktop::getInstance().getDisplays()
+        .physicalToLogical (juce::Rectangle<int>::leftTopRightBottom (r.left, r.top, r.right, r.bottom));
+}
+
+void setOwnerWindow (juce::Component& window, void* owner)
+{
+    const auto h = topLevelOf (window);
+    const auto o = toHwnd (topLevelWindowOf (owner));
+
+    // A window can't own itself, not even through others.
+    for (auto w = o; w != nullptr; w = GetWindow (w, GW_OWNER))
+        if (w == h)
+            return;
+
+    if (h == nullptr || GetWindow (h, GW_OWNER) == o)
+        return;
+
+    SetWindowLongPtr (h, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR> (o));
+
+    // The new owner's level counts from the next change of the z-order on.
+    const auto topmost = o != nullptr && (GetWindowLongPtr (o, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+    SetWindowPos (h, topmost ? HWND_TOPMOST : HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
+void* getOwnerWindow (juce::Component& window)
+{
+    const auto h = topLevelOf (window);
+    return h != nullptr ? GetWindow (h, GW_OWNER) : nullptr;
+}
+
+bool isWindowVisible (juce::Component& component)
+{
+    auto* peer = component.getPeer();
+    return peer != nullptr && IsWindowVisible (toHwnd (peer->getNativeHandle())) != FALSE;
+}
+
+void activateWindow (juce::Component& component)
+{
+    const auto top = topLevelOf (component);
+
+    if (top == nullptr)
+        return;
+
+    if (IsIconic (top))
+        ShowWindow (top, SW_RESTORE);
+
+    // Also inside the host's window: some keep the plugin windows as children in it.
+    for (auto h = toHwnd (component.getPeer()->getNativeHandle()); h != nullptr && h != top; h = GetAncestor (h, GA_PARENT))
+        BringWindowToTop (h);
+
+    SetWindowPos (top, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    SetForegroundWindow (top);
+}
+
 //==============================================================================
 struct PeerDestroyGuard::Impl : private juce::ComponentMovementWatcher
 {
-    explicit Impl (juce::Component& c) : juce::ComponentMovementWatcher (&c), component (c)
+    Impl (juce::Component& c, std::function<void()> callback)
+        : juce::ComponentMovementWatcher (&c), component (c), onDestroy (std::move (callback))
     {
         follow();
     }
@@ -401,6 +468,9 @@ struct PeerDestroyGuard::Impl : private juce::ComponentMovementWatcher
             {
                 self->detachOurChildWindows();
                 self->unsubclass();
+
+                if (self->onDestroy != nullptr)
+                    self->onDestroy();
             }
         }
 
@@ -414,16 +484,18 @@ struct PeerDestroyGuard::Impl : private juce::ComponentMovementWatcher
     using juce::ComponentMovementWatcher::componentMovedOrResized;
 
     juce::Component& component;
+    std::function<void()> onDestroy;
     HWND hwnd = nullptr;
 };
 
-PeerDestroyGuard::PeerDestroyGuard (juce::Component& c) : impl (std::make_unique<Impl> (c)) {}
+PeerDestroyGuard::PeerDestroyGuard (juce::Component& c, std::function<void()> onDestroy)
+    : impl (std::make_unique<Impl> (c, std::move (onDestroy))) {}
 PeerDestroyGuard::~PeerDestroyGuard() = default;
 
 #else
 
 struct PeerDestroyGuard::Impl {};
-PeerDestroyGuard::PeerDestroyGuard (juce::Component&) : impl (std::make_unique<Impl>()) {}
+PeerDestroyGuard::PeerDestroyGuard (juce::Component&, std::function<void()>) : impl (std::make_unique<Impl>()) {}
 PeerDestroyGuard::~PeerDestroyGuard() = default;
 
 void setRoundedRegion (void*, float, float) {}
@@ -457,6 +529,13 @@ void bringToForeground (juce::Component& component)
     if (auto* top = component.getTopLevelComponent())
         top->toFront (true);
 }
+
+void* topLevelWindowOf (void* hwnd) { return hwnd; }
+juce::Rectangle<int> getWindowBounds (void*) { return {}; }
+void setOwnerWindow (juce::Component&, void*) {}
+void* getOwnerWindow (juce::Component&) { return nullptr; }
+bool isWindowVisible (juce::Component& component) { return component.isShowing(); }
+void activateWindow (juce::Component& component) { bringToForeground (component); }
 
 #endif
 

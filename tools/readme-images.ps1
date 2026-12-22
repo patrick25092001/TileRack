@@ -9,6 +9,8 @@
 #   ... -Crop '200,80,1200,760' -MaxWidth 1200          (x,y,w,h in editor coordinates)
 #   ... -Redact '50,40,400,14;60,300,100,20'            (x,y,w,h in editor coordinates, ';' between rectangles;
 #                                                        each is filled with the colour just left of it)
+#   ... -Source build\Release\test-output\wiring-diamond-hover.png -Name wiring -Snapshot -MaxWidth 1400
+#                                                       (-Snapshot: a panel rendered by the tests, taken as it is)
 #   powershell -ExecutionPolicy Bypass -File tools\readme-images.ps1 -Icon      (docs\images\icon.png, 256 px, from resources\icons\TileRack-1024.png)
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
@@ -20,6 +22,7 @@ param(
     [string] $Crop,
     [string] $Redact,
     [int] $MaxWidth = 1600,
+    [switch] $Snapshot,
     [switch] $Icon
 )
 
@@ -62,6 +65,16 @@ if ($Icon) {
 }
 
 if (-not $Source -or -not $Name) { throw 'Use -Source <png> -Name <name> (or -Icon).' }
+
+if ($Snapshot) {
+    $shot = [System.Drawing.Bitmap]::new((Resolve-Path $Source).Path)
+    $out = Join-Path $outDir ($Name + '.png')
+    Save-Scaled $shot $MaxWidth $out
+    $shot.Dispose()
+    Write-Host ("{0}  {1:N0} KB" -f $out, ((Get-Item $out).Length / 1KB))
+    return
+}
+
 $ew, $eh = $Editor -split 'x' | ForEach-Object { [int]$_ }
 
 $shot = [System.Drawing.Bitmap]::new((Resolve-Path $Source).Path)

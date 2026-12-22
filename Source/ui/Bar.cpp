@@ -6,6 +6,7 @@
 
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace tr::ui
 {
@@ -227,6 +228,7 @@ constexpr DegradeRule kDegradeOrder[] =
     { ModuleKind::routing,    false, 1 },   // icon only
     { ModuleKind::chain,      true,  0 },   // fewer names, "+N"
     { ModuleKind::window,     true,  1 },   // truncate the title
+    { ModuleKind::routing,    false, 2 },   // the number of racks without the word
     { ModuleKind::latency,    false, 1 },   // no icon
     { ModuleKind::cpu,        false, 1 },   // "3%"
     { ModuleKind::tempo,      false, 1 },   // "128" + play state
@@ -237,16 +239,16 @@ constexpr DegradeRule kDegradeOrder[] =
     { ModuleKind::chain,      false, 1 },
     { ModuleKind::window,     false, 2 },
     { ModuleKind::scan,       false, 2 },
-    { ModuleKind::routing,    false, 2 },
+    { ModuleKind::routing,    false, 3 },
     { ModuleKind::latency,    false, 2 },
     { ModuleKind::workspaces, false, 1 },   // compact pills (never hidden)
 };
 
-constexpr int kNumVariants = 3;
+constexpr int kNumVariants = 4;
 constexpr float kInfinite = 1.0e6f;
 
 //==============================================================================
-enum class ItemKind { text, icon, chevron, merge, separator, transport, wsPill, button };
+enum class ItemKind { text, icon, chevron, merge, wire, separator, transport, wsPill, button };
 
 enum WsState { wsEmpty = 0, wsOccupied, wsActive, wsSpecial, wsSpecialVisible };
 
@@ -480,6 +482,19 @@ struct Bar::Impl
     std::vector<Island> islands;
     LiveValues live;
     std::vector<juce::int64> structure;
+
+    /** The racks of the project in the wiring editor's order; empty while this one is alone. */
+    struct RackLine
+    {
+        juce::String name;
+        int numPlugins = 0;
+        bool isSelf = false;
+
+        bool operator== (const RackLine&) const = default;
+    };
+
+    std::vector<RackLine> racks;
+    bool racksStale = true;
 
     Target hover, pressed;
     double hoverStartMs = 0.0;
@@ -782,7 +797,7 @@ struct Bar::Impl
         const auto focused = wmgr().getFocusedWindow();
         const auto inLabel = session.isInstrumentVariant() ? "MIDI" : "IN";
         // the double arrow is ~9 px wide: in a 14 px slot its heads almost touched the next name
-        auto glyphW = [] (ItemKind k) { return k == ItemKind::merge ? 20.0f : 14.0f; };
+        auto glyphW = [] (ItemKind k) { return k == ItemKind::merge || k == ItemKind::wire ? 20.0f : 14.0f; };
 
         auto inItem = makeText (inLabel, theme.textFaint, true);
         auto outItem = makeText ("OUT", theme.textFaint, true);
@@ -804,6 +819,34 @@ struct Bar::Impl
             r.items.push_back (outItem);
             return r;
         };
+
+        if (routing == engine::Routing::wired)
+        {
+            // a graph has no order to show: a count, and the whole island opens the editor
+            is.dispatcher = "exec";
+            is.args = "wiring";
+            is.tooltip = withHint ("Your own wiring", "exec", "wiring");
+
+            const auto wiring = session.getWiring();
+            juce::StringArray unwired;
+
+            for (auto id : ids)
+                if (! wiring.contains (engine::NodeRef::plugin (id)))
+                    unwired.add (titleOf (id));
+
+            if (! unwired.isEmpty())
+                is.tooltip << "\nnot wired: " << limitChars (unwired.joinIntoString (", "), 60);
+
+            is.tooltip << "\nclick: wiring editor";
+
+            if (ids.empty())
+                return assemble ({}, ItemKind::wire, ItemKind::wire);
+
+            const auto total = (int) ids.size();
+            const auto count = unwired.isEmpty() ? juce::String (total)
+                                                 : juce::String (total - unwired.size()) + "/" + juce::String (total);
+            return assemble ({ makeText (count + " wired", theme.text) }, ItemKind::wire, ItemKind::wire);
+        }
 
         if (ids.empty())
             return assemble ({}, ItemKind::chevron, ItemKind::chevron);
@@ -903,12 +946,13 @@ struct Bar::Impl
         Island is;
         is.padX = m.padX;
 
-        if (variant >= 2)
+        if (variant >= 3)
             return is;
 
         const auto routing = engine().getRouting();
         const auto icon = routing == engine::Routing::serial ? Icon::serial
-                        : routing == engine::Routing::parallel ? Icon::parallel : Icon::workspaces;
+                        : routing == engine::Routing::parallel ? Icon::parallel
+                        : routing == engine::Routing::wired ? Icon::wired : Icon::workspaces;
 
         is.items.push_back (makeIcon (icon, theme.accent, variant == 0 ? m.gap : 0.0f));
 
@@ -917,12 +961,48 @@ struct Bar::Impl
 
         is.dispatcher = "routing";
         is.args = "next";
-        is.tooltip = "Routing: " + juce::String (toString (routing)) + "\nclick: serial > parallel > workspaces";
+        is.tooltip = "Routing: " + juce::String (toString (routing)) + "\nclick: serial > parallel > workspaces > wired";
 
-        if (variant == 1)
+        if (variant >= 1)
             is.padX = (m.islandH - m.iconSize) * 0.5f + 2.0f;
 
+        if (! racks.empty())
+        {
+            is.items.back().gapAfter = 3.0f;
+            is.items.push_back (makeGlyph (ItemKind::separator, 9.0f));
+            is.items.back().gapAfter = 3.0f;
+            is.items.push_back (racksItem (variant < 2));
+            is.padX = juce::jmax (is.padX, 8.0f);
+        }
+
         return is;
+    }
+
+    /** The other TileRack instances of the project: click = all of them in the wiring editor. */
+    Item racksItem (bool withWord)
+    {
+        const auto count = juce::String (racks.size());
+        auto it = makeText (withWord ? count + " racks" : count, theme.text);
+        it.dispatcher = "exec";
+        it.args = "wiring project";
+
+        juce::StringArray lines { withHint (count + " racks in this project", "exec", "wiring project") };
+        constexpr size_t maxLines = 12;
+
+        for (size_t i = 0; i < racks.size() && i < maxLines; ++i)
+        {
+            const auto& r = racks[i];
+            lines.add (limitChars (r.name, 32) + (r.isSelf ? " (this rack)" : "") + "  |  "
+                         + (r.numPlugins == 0 ? juce::String ("empty")
+                                              : juce::String (r.numPlugins) + (r.numPlugins == 1 ? " plugin" : " plugins")));
+        }
+
+        if (racks.size() > maxLines)
+            lines.add ("+" + juce::String (racks.size() - maxLines) + " more");
+
+        lines.add ("click: wire all of them");
+        it.tooltip = lines.joinIntoString ("\n");
+        return it;
     }
 
     Island buildLayout (int variant)
@@ -1245,12 +1325,32 @@ struct Bar::Impl
         return v;
     }
 
+    /** True if there is something new to show. */
+    bool readRacks()
+    {
+        if (! std::exchange (racksStale, false))
+            return false;
+
+        std::vector<RackLine> now;
+
+        if (session.isLinked())
+            for (auto& r : session.getLinkedRacks())
+                now.push_back ({ r.name, r.getNumPlugins(), r.isSelf });
+
+        // the others are known a moment before their contents are
+        if (now.size() < 2)
+            now.clear();
+
+        return std::exchange (racks, now) != now;
+    }
+
     void pollLive (bool includeCpu)
     {
         const auto s = sampleStructure();
         const auto v = sampleLive (includeCpu);
+        const auto newRacks = readRacks();
 
-        if (s != structure || ! (v == live))
+        if (newRacks || s != structure || ! (v == live))
         {
             structure = s;
             live = v;
@@ -1464,6 +1564,26 @@ struct Bar::Impl
         g.strokePath (p, juce::PathStrokeType (1.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 
+    /** A dashed arrow (the "⇢" of the wired mode). */
+    void paintWire (juce::Graphics& g, juce::Point<float> c, juce::Colour colour) const
+    {
+        const auto len = 12.0f, head = 2.8f;
+        const auto x0 = c.x - len * 0.5f, x1 = c.x + len * 0.5f;
+        juce::Path p;
+
+        for (auto x : { x0, x0 + 4.2f, x0 + 8.4f })
+        {
+            p.startNewSubPath (x, c.y);
+            p.lineTo (juce::jmin (x1, x + 2.2f), c.y);
+        }
+
+        p.startNewSubPath (x1 - head, c.y - head);
+        p.lineTo (x1, c.y);
+        p.lineTo (x1 - head, c.y + head);
+        g.setColour (colour);
+        g.strokePath (p, juce::PathStrokeType (1.3f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+
     void paintTransport (juce::Graphics& g, juce::Point<float> c, bool playing) const
     {
         if (playing)
@@ -1624,6 +1744,10 @@ struct Bar::Impl
                         paintMerge (g, c, it.colour);
                         break;
 
+                    case ItemKind::wire:
+                        paintWire (g, c, it.colour);
+                        break;
+
                     case ItemKind::separator:
                         g.setColour (it.colour.withAlpha (0.7f));
                         g.fillRect (juce::Rectangle<float> (1.0f, m.fontH * 0.8f).withCentre (c));
@@ -1685,13 +1809,20 @@ void Bar::setTheme (const Theme& t, const cfg::Config& config)
     impl->modules[2] = config.modulesRight;
     impl->binds = config.binds;
     impl->hideTip();
+    impl->readRacks();
     impl->structure = impl->sampleStructure();
     impl->live = impl->sampleLive (true);
     impl->rebuild();
 }
 
+void Bar::racksChanged()
+{
+    impl->racksStale = true;
+}
+
 void Bar::refresh()
 {
+    impl->readRacks();
     impl->structure = impl->sampleStructure();
     impl->live = impl->sampleLive (false);
     impl->rebuild();

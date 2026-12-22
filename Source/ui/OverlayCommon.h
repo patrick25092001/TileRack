@@ -63,6 +63,14 @@ const cfg::Bind* findBind (const cfg::Config&, const juce::String& dispatcher, c
 /** Short human description of a dispatcher line ("focus left", "open the launcher", "workspace 3"). */
 juce::String describeDispatcher (const juce::String& dispatcher, const juce::String& args);
 
+/** "@Drums rest" or "@"Drum Bus" rest", as in 'on' and 'exec launcher': the rack without @ and quotes, empty if the
+    text doesn't start with one, and what follows it. */
+struct RackArgument
+{
+    juce::String rack, rest;
+};
+RackArgument splitRackArgument (const juce::String& args);
+
 /** Known dispatchers for the launcher's command mode. */
 struct DispatcherInfo
 {

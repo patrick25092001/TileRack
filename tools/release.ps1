@@ -33,6 +33,8 @@
 #   -SkipPrivacyScan do not scan the shipped files for the current Windows user name / home path / git e-mail
 #   -BuildDir/-OutDir for testing this script only (e.g. against a dev build); a warning marks such runs
 #
+# The environment variable TR_JOBS limits the parallel compiler jobs (default: one per CPU thread).
+#
 # Signing (optional; without a certificate everything ships unsigned and Windows SmartScreen shows "unknown publisher"):
 #   -CertThumbprint  SHA-1 thumbprint of a code-signing certificate in the current user's store (CurrentUser\My), or
 #                    with -MachineStore in the machine's store (LocalMachine\My, e.g. HSM / EV token setups)
@@ -285,7 +287,7 @@ try {
         $cfgArgs = @('-S', $root, '-B', $BuildDir, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
                      '-DTILERACK_DEV_TOOLS=OFF', '-DTILERACK_BUILD_TESTS=OFF', "-DTILERACK_SOURCE_URL=$SourceUrl")
         Invoke-Native cmake $cfgArgs 'CMake configure'
-        Invoke-Native cmake @('--build', $BuildDir, '--parallel') 'Build'
+        Invoke-Native cmake (@('--build', $BuildDir, '--parallel') + @($env:TR_JOBS | Where-Object { $_ })) 'Build'
     }
 
     $outputs = Assert-BuildOutputs $BuildDir

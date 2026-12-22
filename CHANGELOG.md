@@ -3,6 +3,43 @@
 All notable changes to TileRack are documented in this file. The format follows Keep a Changelog and the project
 uses Semantic Versioning.
 
+## 1.1.0 - 2026-12-22
+
+Wire the plugins yourself, inside a rack and between the tracks of a project.
+
+### Added
+
+- **Wiring editor** (`ALT + N`, `exec wiring`): shows the plugins as boxes with ports; drag wires between them for audio,
+  sidechain and MIDI. Also opens from the rack panel ("Wiring...") and, in wired mode, from the chain module of the bar.
+- **Routing mode `wired`**: the plugins run along your own wires. Latency is compensated on every wire, including
+  sidechains. Saved with the project; switching to another mode and back keeps the wiring.
+- Sidechain wires between hosted plugins, also when the host feeds no sidechain.
+- Dispatchers `wire`, `unwire`, `wiring reset` / `wiring clear` and `routing wired`.
+- Config option `rack:auto_wire` (default `true`): a new plugin is spliced into your own wiring.
+- **Linked racks**: all TileRack instances of a project know each other. The wiring editor can show and edit all of them
+  (`ALT + SHIFT + N`, `exec wiring project`), and the bar says how many there are.
+- **Wires between tracks** for audio, sidechain and MIDI, from any plugin of one rack to any plugin of another. They add at
+  least one audio block of latency to the receiving track, which is reported to the DAW and compensated.
+- A plugin of another rack opens in a window of its own if that rack's TileRack window is closed.
+- `exec launcher @RACK` loads a plugin into another rack.
+- Dispatchers `on @RACK ...`, `rackname`, `showplugin` and `wiring arrange`; `wire` and `unwire` take nodes of other racks
+  (`@Drums/id:2`).
+- Config options `rack:link` (default `true`) and `rack:link_latency` (default `0`, automatic).
+
+### Changed
+
+- `routing next` (and a click on the routing module) goes through four modes: serial, parallel, workspaces, wired.
+- The default config binds `ALT + N` to the wiring editor and `ALT + SHIFT + N` to the one with all racks. An existing
+  `tilerack.conf` is not changed; to get the keys, add these lines to it:
+  `bind = $mainMod, N, exec, wiring` and `bind = $mainMod SHIFT, N, exec, wiring project`
+- A project in which a rack receives a wire from another track is processed without pause, also in silence.
+
+### Compatibility
+
+- Projects and settings from 1.0.0 load unchanged.
+- 1.0.0 opens projects saved with 1.1.0 but doesn't know wires: a rack with its own wiring runs with the routing mode from
+  the config there, and saving the project in 1.0.0 drops the wires.
+
 ## 1.0.0 - 2026-12-01
 
 Initial public release.

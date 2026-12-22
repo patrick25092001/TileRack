@@ -14,6 +14,11 @@
  #define TILERACK_INSTRUMENT 0
 #endif
 
+namespace tr::ui
+{
+class PopoutWindows;
+}
+
 namespace tr
 {
 constexpr const char* kProductName = TILERACK_INSTRUMENT ? "TileRack Instrument" : "TileRack";
@@ -23,7 +28,7 @@ constexpr const char* kVersionString = TILERACK_VERSION_STRING;     // from proj
 class TileRackProcessor : public juce::AudioProcessor
 {
 public:
-    TileRackProcessor();
+    explicit TileRackProcessor (tr::RackSession::InstanceFactory* factoryForTests = nullptr);
     ~TileRackProcessor() override;
 
     //== juce::AudioProcessor ===================================================================================
@@ -54,9 +59,14 @@ public:
     void getStateInformation (juce::MemoryBlock&) override;
     void setStateInformation (const void*, int) override;
 
+    /** The track's name and colour stand for this rack in the other racks of the project. */
+    void updateTrackProperties (const TrackProperties&) override;
+
     //== TileRack ===============================================================================================
     tr::RackSession& getSession() noexcept;
     tr::engine::MacroBank& getMacroBank() noexcept;
+    /** Hosted plugins in windows of their own, while the editor is closed. */
+    tr::ui::PopoutWindows& getPopouts() noexcept;
     static constexpr bool isInstrumentVariant = TILERACK_INSTRUMENT != 0;
 
 private:

@@ -382,3 +382,83 @@ TEST_CASE ("processor/oversized host blocks advance the play head for every chun
     proc.setPlayHead (nullptr);
     proc.releaseResources();
 }
+
+//==============================================================================
+TEST_CASE ("processor/link: racks of one host find each other; track name, tail and 'project changed'")
+{
+    struct Host final : juce::AudioProcessorListener
+    {
+        void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override {}
+
+        void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails& details) override
+        {
+            projectChanged += details.nonParameterStateChanged ? 1 : 0;
+        }
+
+        int projectChanged = 0;
+    };
+
+    ProcessorRig rig;
+    Host host;
+    auto& bass = *rig.processor;
+    auto drums = std::make_unique<TileRackProcessor>();
+    bass.addListener (&host);
+    bass.prepareToPlay (kRate, 256);
+    drums->prepareToPlay (kRate, 256);
+
+    juce::AudioProcessor::TrackProperties track;
+    track.name = "Drums";
+    track.colourARGB = 0xff20c040;
+    drums->updateTrackProperties (track);
+
+    const auto findDrums = [&]() -> std::optional<tr::RackInfo>
+    {
+        for (auto& r : bass.getSession().getLinkedRacks())
+            if (r.name == "Drums" && ! r.isSelf)
+                return r;
+
+        return std::nullopt;
+    };
+
+    for (int i = 0; i < 200 && ! findDrums().has_value(); ++i)
+        sessiontest::pumpMessages (10);
+
+    const auto seen = findDrums();
+    REQUIRE (seen.has_value());
+    CHECK (seen->colour == juce::Colour (0xff20c040));
+    CHECK (! seen->instrument);
+    CHECK_EQ (host.projectChanged, 0);
+    CHECK_EQ (bass.getTailLengthSeconds(), 0.0);
+
+    // A wire from there: the host mustn't put this track to sleep, and learns of the change and the latency.
+    CHECK (bass.getSession().dispatchLine ("wire @Drums/in out"));
+    CHECK (std::isinf (bass.getTailLengthSeconds()));
+    sessiontest::pumpMessages (100);
+    CHECK_EQ (host.projectChanged, 1);
+    CHECK_EQ (bass.getLatencySamples(), 256);
+
+    // An edit made from the other rack.
+    auto answered = false;
+    drums->getSession().dispatchTo (bass.getSession().getLinkId(), "unwire @" + tr::link::toString (seen->id) + "/in out",
+                                    [&] (juce::Result r) { answered = true; CHECK (r.wasOk()); });
+
+    for (int i = 0; i < 200 && ! answered; ++i)
+        sessiontest::pumpMessages (10);
+
+    CHECK (answered);
+    sessiontest::pumpMessages (50);
+    CHECK_EQ (host.projectChanged, 2);
+    CHECK_EQ (bass.getTailLengthSeconds(), 0.0);
+    CHECK_EQ (bass.getLatencySamples(), 0);
+
+    // Saving and loading keeps who it is.
+    const auto id = bass.getSession().getLinkId();
+    juce::MemoryBlock state;
+    bass.getStateInformation (state);
+    bass.setStateInformation (state.getData(), (int) state.getSize());
+    CHECK (bass.getSession().getLinkId() == id);
+    sessiontest::pumpMessages (50);
+    CHECK_EQ (host.projectChanged, 2);
+
+    bass.removeListener (&host);
+}

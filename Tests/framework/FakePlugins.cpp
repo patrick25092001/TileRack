@@ -55,6 +55,8 @@ namespace
 
         ~FakeEditor() override
         {
+            plugin.editorBeingDeleted (this);       // like JUCE's VST3 editors
+
             if (log != nullptr)
             {
                 ++log->destroyed;
@@ -319,7 +321,7 @@ void FakePlugin::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffe
 
                 if (msg.isNoteOn())
                     currentNote = msg.getNoteNumber();
-                else if (msg.isNoteOff() && msg.getNoteNumber() == currentNote)
+                else if ((msg.isNoteOff() && msg.getNoteNumber() == currentNote) || msg.isAllNotesOff())
                     currentNote = -1;
             }
 

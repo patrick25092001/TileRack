@@ -3,39 +3,21 @@
 
 #pragma once
 
-// The rack's audio graph (docs/SPEC.md section 5): hosted plugins keyed by WindowId, run serially, in parallel, or as
-// one serial chain per workspace summed together. Latency is compensated and reported. The structure is edited on
-// the message thread and published to the audio thread as an immutable render plan (lock-free read, see SPEC 5.2).
+// The rack's audio graph (docs/SPEC.md section 5): hosted plugins keyed by WindowId, run serially, in parallel, as
+// one serial chain per workspace summed together, or along the user's own wires (Wiring.h), which may also come from other
+// racks (Remote.h). Latency is compensated and reported. The structure is edited on the message thread and published to the audio thread as an immutable render
+// plan (lock-free read, see SPEC 5.2).
 
 #include "HostedPlugin.h"
+#include "Remote.h"
+#include "Wiring.h"
 #include "../wm/WmTypes.h"
 
+#include <map>
 #include <vector>
 
 namespace tr::engine
 {
-
-enum class Routing { serial, parallel, workspaces };
-
-inline const char* toString (Routing r)
-{
-    switch (r)
-    {
-        case Routing::serial:     return "serial";
-        case Routing::parallel:   return "parallel";
-        case Routing::workspaces: return "workspaces";
-    }
-    return "serial";
-}
-
-inline std::optional<Routing> parseRouting (const juce::String& s)
-{
-    const auto t = s.trim().toLowerCase();
-    if (t == "serial")     return Routing::serial;
-    if (t == "parallel")   return Routing::parallel;
-    if (t == "workspaces") return Routing::workspaces;
-    return std::nullopt;
-}
 
 class RackEngine
 {
@@ -76,11 +58,45 @@ public:
     bool moveInChain (wm::WindowId id, int delta);
     int getChainIndex (wm::WindowId id) const;                // -1 if unknown
 
+    /** Routing::wired without a custom wiring creates it from the mode being left, so the sound stays the same. */
     void setRouting (Routing);
     Routing getRouting() const noexcept;
 
     /** Workspace membership for Routing::workspaces (each workspace = serial chain, workspaces summed). */
     void setPluginWorkspace (wm::WindowId id, int workspace);
+
+    //== message thread: wiring (Routing::wired) ================================================================
+    /** Stores the custom wiring without the wires that aren't possible (missing port, loop); it is heard if the
+        routing is wired. Wires may name ids without a plugin: those pass audio and MIDI through. Ports of plugins that
+        were never prepared aren't known yet, their wires are kept. False if something was dropped.
+        addPlugin / removePlugin never change the custom wiring. */
+    bool setWiring (const Wiring&);
+    const std::optional<Wiring>& getCustomWiring() const;
+    /** In wired mode without a custom wiring the plugins run like in serial mode. */
+    void clearCustomWiring();
+    /** What is heard now: the custom wiring in wired mode, else getImpliedWiring (getRouting()). */
+    Wiring getEffectiveWiring() const;
+    Wiring getImpliedWiring (Routing) const;
+    NodeCaps getNodeCaps (NodeRef) const;
+    /** The host feeds the rack's sidechain bus now (getNodeCaps (sidechain) only says that the rack has the bus). */
+    bool hasHostSidechain() const noexcept;
+    /** Samples by which the node's input lags the rack's input in the effective wiring, 0 if unknown. */
+    int getArrivalLatency (NodeRef) const;
+    /** Samples by which the node's output lags the rack's input (what a tap on it carries), 0 if unknown. out(): the
+        total latency. A node of another rack: the latency of its remote source. */
+    int getNodeLatency (NodeRef) const;
+
+    //== message thread: other racks ============================================================================
+    // The objects are used by the audio thread while they are set. Once a call that takes them away returns, it can't
+    // reach them any more; the engine lets go of them on the message thread only.
+    /** Where the nodes of other racks that the wiring names get their signal from. One without an object is silent and
+        has no latency. An object that stays keeps playing without a gap. */
+    void setRemoteSources (std::map<NodeRef, std::shared_ptr<RemoteSource>>);
+    /** Hands the output of nodes of this rack (in, sc, id:N, out) to other racks, in every routing mode. A plugin's is
+        taken behind its bypass, mix and trim. Ids that aren't rendered at the moment send nothing. */
+    void setTaps (std::map<NodeRef, std::shared_ptr<TapSink>>);
+    /** Reads the latencies of the remote sources again, see refreshLatencies. */
+    void remoteLatencyChanged();
 
     /** Re-reads every plugin's latency, rebuilds the plan, updates getTotalLatency and calls onLatencyChanged if the
         total changed. Called automatically when a hosted plugin reports a change. */

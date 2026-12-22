@@ -177,6 +177,9 @@ TEST_CASE ("cfg/keys/rack")
                                   "    fit = scale\n"
                                   "    auto_pseudo = false\n"
                                   "    insert_after_focused = false\n"
+                                  "    auto_wire = false\n"
+                                  "    link = false\n"
+                                  "    link_latency = 2048\n"
                                   "    scan_paths = D:\\VST3; E:\\More Plugins , ~/vst\n"
                                   "    scan_timeout = 120\n"
                                   "    crash_guard = off\n"
@@ -191,6 +194,9 @@ TEST_CASE ("cfg/keys/rack")
     CHECK_EQ (c.fit, juce::String ("scale"));
     CHECK (! c.autoPseudo);
     CHECK (! c.insertAfterFocused);
+    CHECK (! c.autoWire);
+    CHECK (! c.linkEnabled);
+    CHECK_EQ (c.linkLatency, 2048);
     REQUIRE (c.scanPaths.size() == 3);
     CHECK_EQ (c.scanPaths[0], juce::String ("D:\\VST3"));
     CHECK_EQ (c.scanPaths[1], juce::String ("E:\\More Plugins"));
@@ -207,6 +213,16 @@ TEST_CASE ("cfg/keys/rack")
     CHECK_EQ (bad.fit, juce::String ("auto"));
 
     CHECK (Config::parse ("rack:scan_paths =").scanPaths.isEmpty());
+
+    const auto wired = Config::parse ("rack:routing = wired\nrack:auto_wire = maybe");
+    CHECK_EQ (wired.routing, juce::String ("wired"));
+    CHECK_EQ (countErrors (wired), 1);
+    CHECK (wired.autoWire);
+
+    const auto link = Config::parse ("rack:link = perhaps\nrack:link_latency = 70000");
+    CHECK_EQ (countErrors (link), 2);
+    CHECK (link.linkEnabled);
+    CHECK_EQ (link.linkLatency, 0);
 }
 
 TEST_CASE ("cfg/keys/bar")

@@ -143,17 +143,20 @@ struct Config
     Gradient groupInactive { { juce::Colour (0xff45475a) }, 0.0f };
 
     //== rack (TileRack specific)
-    juce::String routing = "serial";    // serial | parallel | workspaces (default for new sessions)
+    juce::String routing = "serial";    // serial | parallel | workspaces | wired (default for new sessions)
     bool titlebars = true;
     int titlebarHeight = 26;
     juce::String fit = "auto";          // auto | resize | center | scale
     bool autoPseudo = true;             // non-resizable editors start pseudotiled
     bool insertAfterFocused = true;     // new plugins go after the focused plugin in the chain
+    bool autoWire = true;               // new plugins are spliced into the custom wiring (false: they arrive unwired)
     juce::StringArray scanPaths;        // extra VST3 folders (default folder always scanned)
     int scanTimeoutSeconds = 60;
     bool crashGuard = true;
     int workspaces = 9;
     juce::String uiFont = "Cascadia Mono";
+    bool linkEnabled = true;            // rack:link: the TileRack instances of a project know each other
+    int linkLatency = 0;                // rack:link_latency: least delay of wires between racks in samples, 0 = automatic
 
     //== bar (waybar-like)
     bool barEnabled = true;

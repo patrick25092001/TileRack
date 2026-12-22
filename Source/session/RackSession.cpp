@@ -2,6 +2,7 @@
 // Copyright (C) 2026 The TileRack authors
 
 #include "RackSession.h"
+#include "SessionLink.h"
 #include "../cfg/KeyNames.h"
 
 #include <algorithm>
@@ -23,6 +24,10 @@ namespace
     constexpr juce::uint32 kSnapshotPluginIntervalMs = 10000;   // ...and plugins are asked for their state this rarely
     constexpr int kMaxEditorWidth = 7680, kMaxEditorHeight = 4320;
     constexpr size_t kMaxClosedPlugins = 10;                    // what "reopenclosed" can bring back
+    constexpr float kMaxNodePosition = 1.0e6f;                  // wiring editor units
+    constexpr size_t kMaxReopened = 64;                         // renamed nodes other racks are told about
+    constexpr int kMaxRackNameLength = 64;
+    constexpr int kMaxLane = 9999;
 
     /** "ALT + SHIFT + T" for a bind (the same wording as the help overlay). */
     juce::String bindLabel (const cfg::Bind& bind)
@@ -151,6 +156,77 @@ namespace
         return std::isfinite (value) ? value : fallback;
     }
 
+    /** Like StringArray::fromTokens, but quotes may stand anywhere around the breaks they protect, and are removed:
+        @"Drum Bus"/id:3 and "@Drum Bus/id:3" are the same token. */
+    juce::StringArray splitQuoted (const juce::String& text, const juce::String& breaks)
+    {
+        juce::StringArray tokens;
+        juce::String token;
+        bool quoted = false, any = false;
+
+        for (auto p = text.getCharPointer(); ! p.isEmpty(); ++p)
+        {
+            if (*p == '"')
+            {
+                quoted = ! quoted;
+                any = true;
+            }
+            else if (! quoted && breaks.containsChar (*p))
+            {
+                if (any)
+                    tokens.add (token);
+
+                token = {};
+                any = false;
+            }
+            else
+            {
+                token += *p;
+                any = true;
+            }
+        }
+
+        if (any)
+            tokens.add (token);
+
+        return tokens;
+    }
+
+    /** Splits "dispatcher args", with an optional "dispatch " in front. */
+    std::pair<juce::String, juce::String> splitLine (const juce::String& lineIn)
+    {
+        auto line = lineIn.trim();
+
+        if (line.startsWithIgnoreCase ("dispatch "))
+            line = line.substring (9).trim();
+
+        const auto firstBreak = line.indexOfAnyOf (" \t,");
+        auto dispatcher = firstBreak >= 0 ? line.substring (0, firstBreak) : line;
+        auto args = firstBreak >= 0 ? line.substring (firstBreak + 1).trim() : juce::String();
+
+        if (args.startsWithChar (','))
+            args = args.substring (1).trim();
+
+        return { dispatcher, args };
+    }
+
+    /** What one rack may do to another; empty = fine. */
+    juce::String whyNotFromOtherRack (const juce::String& line)
+    {
+        static const juce::StringArray allowed { "wire", "unwire", "wiring", "routing", "bypass", "mix", "gain", "load",
+                                                 "killactive", "closewindow", "reopenclosed", "rackname", "showplugin" };
+        const auto [dispatcher, args] = splitLine (line);
+        const auto d = dispatcher.toLowerCase();
+
+        if (! allowed.contains (d))
+            return "'" + dispatcher + "' can't be used on another rack";
+
+        if ((d == "killactive" || d == "closewindow") && ! splitTarget (args).id.has_value())
+            return d + ": which plugin of the other rack? (id:N)";
+
+        return {};
+    }
+
     juce::String describeForUser (const juce::PluginDescription& d)
     {
         if (d.manufacturerName.isNotEmpty() && ! d.name.startsWithIgnoreCase (d.manufacturerName))
@@ -162,13 +238,15 @@ namespace
 
 //==============================================================================
 struct RackSession::Impl : private juce::Timer,
-                          private juce::AsyncUpdater
+                          private juce::AsyncUpdater,
+                          private SessionLink::Client
 {
     Impl (RackSession& o, bool isInstrument, InstanceFactory* f)
         : owner (o), instrument (isInstrument), factory (f)
     {
         const auto& c = config->get();
 
+        rackLink = std::make_unique<SessionLink> (engine, static_cast<SessionLink::Client&> (*this));
         engine.setRouting (engine::parseRouting (c.routing).value_or (engine::Routing::serial));
         applyConfig (c);
 
@@ -209,6 +287,7 @@ struct RackSession::Impl : private juce::Timer,
                 p->setCrashGuardEnabled (c.crashGuard);
 
         wm.setSettings (c.toWmSettings());
+        rackLink->configure (c.linkEnabled, c.linkLatency);
     }
 
     void configReloaded (const cfg::Config& c)
@@ -242,6 +321,15 @@ struct RackSession::Impl : private juce::Timer,
 
     void post (Notification::Kind kind, const juce::String& text, int durationMs = 4000)
     {
+        // Whoever sent the command shows the error.
+        if (kind == Notification::Kind::error && sender != nullptr)
+        {
+            if (sender->error.isEmpty())
+                sender->error = text;
+
+            return;
+        }
+
         Notification n;
         n.kind = kind;
         n.text = text;
@@ -284,7 +372,10 @@ struct RackSession::Impl : private juce::Timer,
         chainDirty = false;
 
         if (layout || chain)
+        {
             snapshotDirty = true;
+            rackLink->changed();
+        }
 
         if (layout)
             callListeners ([] (Listener& l) { l.layoutChanged(); });
@@ -359,6 +450,214 @@ struct RackSession::Impl : private juce::Timer,
         return -1;
     }
 
+    //== wiring =================================================================================================
+    /** The wiring without the wires of windows that don't exist (any more). */
+    engine::Wiring withoutUnknownWindows (engine::Wiring wiring) const
+    {
+        const auto wires = wiring.getWires();
+
+        for (auto& w : wires)
+            for (auto node : { w.from, w.to })
+                if (node.isPlugin() && ! hasWindow (node.id))
+                    wiring.disconnectNode (node);
+
+        return wiring;
+    }
+
+    void setCustomWiring (const engine::Wiring& wiring)
+    {
+        engine.setWiring (withoutUnknownWindows (wiring));
+    }
+
+    /** The ports to check a wire against that existed before: those of a plugin that was never prepared are only
+        guessed (see RackEngine::setWiring), which must not cost a wire. */
+    engine::NodeCaps lenientCaps (engine::NodeRef node) const
+    {
+        if (node.isPlugin())
+            if (const auto* p = engine.getPlugin (node.id); p != nullptr && ! p->wasEverPrepared())
+                return { true, true, true, true, true };
+
+        return engine.getNodeCaps (node);
+    }
+
+    /** Makes this the custom wiring and plays it. */
+    void playWiring (const engine::Wiring& wiring)
+    {
+        beginBatch();
+        setCustomWiring (wiring);                       // first: wires that were heard before go on without a fade
+        engine.setRouting (engine::Routing::wired);
+        chainDirty = true;
+        endBatch();
+        flush (false, false);
+        projectChanged();
+    }
+
+    bool editWiring (const std::function<bool (engine::Wiring&)>& fn)
+    {
+        JUCE_ASSERT_MESSAGE_THREAD
+
+        if (fn == nullptr)
+            return false;
+
+        syncEngineWorkspaces();
+
+        const auto before = engine.getEffectiveWiring();
+        auto wiring = before;
+
+        if (! fn (wiring))
+            return false;
+
+        // Custom wires that can't be heard (yet) weren't in the copy: keep them, unless everything was removed.
+        if (const auto& custom = engine.getCustomWiring();
+            custom.has_value() && engine.getRouting() == engine::Routing::wired && ! wiring.isEmpty())
+        {
+            for (auto& w : custom->getWires())
+                if (! before.contains (w))
+                    wiring.connect (w, [this] (engine::NodeRef n) { return lenientCaps (n); });
+        }
+
+        if (closesLinkLoop (wiring))
+        {
+            fail (kLinkLoopText);
+            return false;
+        }
+
+        playWiring (wiring);
+        return true;
+    }
+
+    WiringSnapshot getWiringSnapshot() const
+    {
+        return { engine.getRouting(), engine.getCustomWiring() };
+    }
+
+    void restoreWiringSnapshot (const WiringSnapshot& snapshot)
+    {
+        JUCE_ASSERT_MESSAGE_THREAD
+
+        beginBatch();
+        syncEngineWorkspaces();
+
+        // The wiring is changed while it isn't heard, if possible.
+        if (snapshot.routing != engine::Routing::wired)
+            engine.setRouting (snapshot.routing);
+
+        if (snapshot.custom.has_value())
+            setCustomWiring (*snapshot.custom);
+
+        engine.setRouting (snapshot.routing);
+
+        if (! snapshot.custom.has_value())
+            engine.clearCustomWiring();
+
+        chainDirty = true;
+        endBatch();
+        flush (false, false);
+        projectChanged();
+    }
+
+    void setNodePosition (engine::NodeRef node, std::optional<juce::Point<float>> position)
+    {
+        if (position.has_value() && position->isFinite())
+            nodePositions[node] = { juce::jlimit (-kMaxNodePosition, kMaxNodePosition, position->x),
+                                    juce::jlimit (-kMaxNodePosition, kMaxNodePosition, position->y) };
+        else
+            nodePositions.erase (node);
+
+        nodesMoved();
+    }
+
+    void clearNodePositions()
+    {
+        nodePositions.clear();
+        nodesMoved();
+    }
+
+    void nodesMoved()
+    {
+        snapshotDirty = true;
+        rackLink->changed();
+        projectChanged();
+    }
+
+    std::optional<juce::Point<float>> getNodePosition (engine::NodeRef node) const
+    {
+        const auto it = nodePositions.find (node);
+        return it != nodePositions.end() ? std::optional (it->second) : std::nullopt;
+    }
+
+    /** What closing a plugin did to the custom wiring. */
+    struct ClosedWires
+    {
+        std::vector<engine::Wire> wires;        // the plugin's own
+        std::vector<engine::Wire> bridges;      // added to close the gap
+    };
+
+    /** Takes a plugin (or placeholder) that is about to close out of the custom wiring; nullopt if there is none. */
+    std::optional<ClosedWires> unwireClosing (wm::WindowId id)
+    {
+        const auto& custom = engine.getCustomWiring();
+
+        if (! custom.has_value())
+            return std::nullopt;
+
+        const auto node = engine::NodeRef::plugin (id);
+        auto wiring = *custom;
+        ClosedWires closed;
+
+        for (auto& w : wiring.getWires())
+            if (w.from == node || w.to == node)
+                closed.wires.push_back (w);
+
+        closed.bridges = wiring.removeNodeHealing (id);
+        engine.setWiring (wiring);
+        return closed;
+    }
+
+    /** Gives a reopened plugin its old wires back, as far as their other ends still exist, and removes the bridges
+        that replaced them. False if none could be restored. */
+    bool rewireReopened (wm::WindowId id, wm::WindowId oldId, const ClosedWires& closed)
+    {
+        const auto node = engine::NodeRef::plugin (id), oldNode = engine::NodeRef::plugin (oldId);
+        auto wiring = *engine.getCustomWiring();
+
+        for (auto w : closed.wires)
+        {
+            auto& own = w.from == oldNode ? w.from : w.to;
+            const auto other = w.from == oldNode ? w.to : w.from;
+            own = node;
+
+            if (! other.isPlugin() || hasWindow (other.id))
+                wiring.connect (w, [this] (engine::NodeRef n) { return lenientCaps (n); });
+        }
+
+        if (! wiring.contains (node))
+            return false;
+
+        for (auto& b : closed.bridges)
+        {
+            const auto typeIn = b.type == engine::WireType::midi ? engine::WireType::midi : engine::WireType::audio;
+
+            if (wiring.contains ({ b.from, node, typeIn }) && wiring.contains ({ node, b.to, b.type }))
+                wiring.disconnect (b);
+        }
+
+        engine.setWiring (wiring);
+        return true;
+    }
+
+    /** Splices a new plugin into the custom wiring, after the plugin it follows in the chain. */
+    void autoWire (wm::WindowId id)
+    {
+        const auto index = engine.getChainIndex (id);
+        const auto after = index > 0 ? engine.getChainOrder()[(size_t) index - 1] : wm::kNoWindow;
+        auto wiring = *engine.getCustomWiring();
+
+        if (wiring.insertNode (id, after, [this] (engine::NodeRef n) { return engine.getNodeCaps (n); },
+                               engine.hasHostSidechain()))
+            engine.setWiring (wiring);
+    }
+
     //== recently closed plugins ("reopenclosed") ===============================================================
     // Closing a plugin throws away everything the user tuned in it, and the DAW's undo doesn't cover the rack. So the
     // last few closed plugins are kept (this session only) with their state and place.
@@ -373,11 +672,16 @@ struct RackSession::Impl : private juce::Timer,
         bool floating = false, pseudo = false;
         bool grouped = false;           // was a tab: may rejoin the focused group (closing a tab focuses its group)
         wm::Rect floatingBounds;
+        wm::WindowId oldId = wm::kNoWindow;     // what 'wires' calls this plugin
+        std::optional<ClosedWires> wires;       // if there was a custom wiring
+        std::optional<juce::Point<float>> nodePosition;
     };
 
-    /** Call before closeOne. Placeholders of missing plugins have nothing that could be reopened. */
+    /** Call before closeOne: heals the custom wiring and keeps what reopenclosed needs. Placeholders of missing plugins
+        have nothing that could be reopened. */
     void rememberClosed (wm::WindowId id)
     {
+        auto wires = unwireClosing (id);
         auto* p = engine.getPlugin (id);
 
         if (p == nullptr)
@@ -389,6 +693,9 @@ struct RackSession::Impl : private juce::Timer,
         closed.mix = p->getMix();
         closed.gainDb = p->getGainDb();
         closed.chainIndex = engine.getChainIndex (id);
+        closed.oldId = id;
+        closed.wires = std::move (wires);
+        closed.nodePosition = getNodePosition (engine::NodeRef::plugin (id));
 
         try
         {
@@ -493,12 +800,37 @@ struct RackSession::Impl : private juce::Timer,
             spec.autoGroup = false;
 
         beginBatch();
+
+        // Wired mode without a custom wiring (after closeAllWindows) plays like serial: make that the user's wiring.
+        if (engine.getRouting() == engine::Routing::wired && ! engine.getCustomWiring().has_value())
+            engine.setWiring (engine.getEffectiveWiring());
+
         const auto id = wm.createWindow (spec);
 
         if (reopened != nullptr && reopened->floating && ! reopened->floatingBounds.isEmpty())
             wm.setFloatingBounds (id, reopened->floatingBounds);
 
         engine.addPlugin (id, std::move (hosted), chainIndex);
+
+        // A custom wiring never misses a plugin, whatever the routing mode.
+        bool unwired = false;
+
+        if (engine.getCustomWiring().has_value())
+        {
+            const auto* old = reopened != nullptr && reopened->wires.has_value() ? &*reopened->wires : nullptr;
+
+            // (a plugin that was closed without wires comes back like that)
+            if (old == nullptr || (! old->wires.empty() && ! rewireReopened (id, reopened->oldId, *old)))
+            {
+                if (c.autoWire)
+                    autoWire (id);
+                else
+                    unwired = engine.getRouting() == engine::Routing::wired;
+            }
+        }
+
+        if (reopened != nullptr && reopened->nodePosition.has_value())
+            setNodePosition (engine::NodeRef::plugin (id), reopened->nodePosition);
 
         if (auto* bank = macros.load())
             bank->pluginsChanged();
@@ -514,7 +846,10 @@ struct RackSession::Impl : private juce::Timer,
         callListeners ([id] (Listener& l) { l.windowAdded (id); });
         flush (true, true);
 
-        post (Notification::Kind::success, (reopened != nullptr ? "Reopened " : "Loaded ") + spec.title, 2500);
+        post (Notification::Kind::success,
+              (reopened != nullptr ? "Reopened " : "Loaded ") + spec.title
+                + (unwired ? ", not wired yet (rack:auto_wire is off)" : ""),
+              unwired ? 5000 : 2500);
         return juce::Result::ok();
     }
 
@@ -539,6 +874,7 @@ struct RackSession::Impl : private juce::Timer,
         }
 
         wm.closeWindow (id);
+        nodePositions.erase (engine::NodeRef::plugin (id));
         engineWorkspaces.erase (id);
         crashReported.erase (id);
     }
@@ -567,6 +903,9 @@ struct RackSession::Impl : private juce::Timer,
     {
         if (closedPlugins.empty())
         {
+            if (sender != nullptr)
+                return fail ("There is no closed plugin to reopen");
+
             post (Notification::Kind::info, "There is no closed plugin to reopen", 2500);
             return true;
         }
@@ -583,7 +922,42 @@ struct RackSession::Impl : private juce::Timer,
 
         // A tiled window opens next to the focused one (the old split is gone); everything else comes back as it was.
         if (loadPlugin (closed.description, options, &id, &closed).wasOk())
+        {
+            // It has a new id: the wires that plugins closed before it had to it must follow.
+            const auto rename = [from = engine::NodeRef::plugin (closed.oldId), to = engine::NodeRef::plugin (id)]
+                                (std::vector<engine::Wire>& wires)
+            {
+                for (auto& w : wires)
+                {
+                    if (w.from == from)  w.from = to;
+                    if (w.to == from)    w.to = to;
+                }
+            };
+
+            for (auto& other : closedPlugins)
+            {
+                if (other.wires.has_value())
+                {
+                    rename (other.wires->wires);
+                    rename (other.wires->bridges);
+                }
+            }
+
+            // Wires in other racks follow by this list.
+            const auto from = engine::NodeRef::plugin (closed.oldId), to = engine::NodeRef::plugin (id);
+
+            for (auto& r : reopenedNodes)
+                if (r.second == from)
+                    r.second = to;
+
+            reopenedNodes.emplace_back (from, to);
+
+            if (reopenedNodes.size() > kMaxReopened)
+                reopenedNodes.erase (reopenedNodes.begin());
+
+            rackLink->changed();
             wm.focusWindow (id);   // also shows its workspace again if the user has moved on
+        }
 
         return true;
     }
@@ -605,7 +979,7 @@ struct RackSession::Impl : private juce::Timer,
 
         const auto ids = allWindowIds();
 
-        if (ids.empty())
+        if (ids.empty() && ! engine.getCustomWiring().has_value())
             return;
 
         beginBatch();
@@ -616,6 +990,7 @@ struct RackSession::Impl : private juce::Timer,
             closeOne (id);
         }
 
+        engine.clearCustomWiring();
         endBatch();
         flush (true, true);
     }
@@ -673,6 +1048,17 @@ struct RackSession::Impl : private juce::Timer,
             wmChanged();   // border colour of crashed windows
         }
 
+        // A plugin that doesn't lie on the way to the output may change its latency without anybody saying so here, but other
+        // racks may listen to it.
+        std::vector<int> latencies;
+
+        for (auto id : engine.getPluginIds())
+            latencies.push_back (engine.getPlugin (id)->getLatencySamples());
+
+        if (std::exchange (lastPluginLatencies, latencies) != latencies)
+            rackLink->changed();
+
+        rackLink->checkWireStates();
         refreshSnapshot (false);
     }
 
@@ -703,6 +1089,20 @@ struct RackSession::Impl : private juce::Timer,
         root->setAttribute ("editorW", editorSize.x);
         root->setAttribute ("editorH", editorSize.y);
         root->setAttribute ("routing", engine::toString (engine.getRouting()));
+
+        if (const auto id = rackLink->getId(); id != link::kNoInstance || ownName.isNotEmpty() || lane >= 0)
+        {
+            auto* e = root->createNewChildElement ("LINK");
+
+            if (id != link::kNoInstance)
+                e->setAttribute ("id", link::toString (id));
+
+            if (ownName.isNotEmpty())
+                e->setAttribute ("name", ownName);
+
+            if (lane >= 0)
+                e->setAttribute ("lane", lane);
+        }
 
         if (auto wmXml = wm.toValueTree().createXml())
             root->addChildElement (wmXml.release());
@@ -755,6 +1155,22 @@ struct RackSession::Impl : private juce::Timer,
             }
 
             e->createNewChildElement ("STATE")->addTextElement (blob.toBase64Encoding());
+        }
+
+        if (const auto& wiring = engine.getCustomWiring())
+            root->addChildElement (wiring->toXml().release());
+
+        if (! nodePositions.empty())
+        {
+            auto* nodes = root->createNewChildElement ("WIRENODES");
+
+            for (auto& [node, position] : nodePositions)
+            {
+                auto* e = nodes->createNewChildElement ("NODE");
+                e->setAttribute ("ref", engine::toString (node));
+                e->setAttribute ("x", (double) position.x);
+                e->setAttribute ("y", (double) position.y);
+            }
         }
 
         if (auto* bank = macros.load())
@@ -911,11 +1327,19 @@ struct RackSession::Impl : private juce::Timer,
         }
 
         applyParsedState (std::move (xml), size);
+        finishPending (generation);
+    }
 
-        const juce::ScopedLock sl (pendingLock);
+    void finishPending (std::uint64_t generation)
+    {
+        {
+            const juce::ScopedLock sl (pendingLock);
 
-        if (pendingGeneration == generation)
-            pendingState.reset();
+            if (pendingGeneration == generation)
+                pendingState.reset();
+        }
+
+        rackLink->update();     // the latency of wires from other racks is right from the start
     }
 
     void handleAsyncUpdate() override
@@ -934,11 +1358,7 @@ struct RackSession::Impl : private juce::Timer,
         }
 
         applyState (copy.getData(), (int) copy.getSize());
-
-        const juce::ScopedLock sl (pendingLock);
-
-        if (pendingGeneration == generation)
-            pendingState.reset();
+        finishPending (generation);
     }
 
     static std::unique_ptr<juce::XmlElement> parseState (const void* data, int size)
@@ -1004,7 +1424,28 @@ struct RackSession::Impl : private juce::Timer,
         else
             migrateState (*xml, savedVersion);
 
+        // Plugins may run a message loop while they load: until everything is there, no other rack gets to see or change it.
+        const juce::ScopedValueSetter<bool> loading (restoring, true);
+        const auto isFresh = ! hasIdentity && allWindowIds().empty();
+        const auto* linkXml = xml->getChildByName ("LINK");
+        hasIdentity = true;
+        ownName = linkXml != nullptr ? cleanRackName (linkXml->getStringAttribute ("name")) : juce::String();
+        lane = linkXml != nullptr ? juce::jlimit (-1, kMaxLane, linkXml->getIntAttribute ("lane", -1)) : -1;
+
         beginBatch();
+        engine.clearCustomWiring();
+        nodePositions.clear();
+        reopenedNodes.clear();
+
+        if (linkXml != nullptr)
+            rackLink->adoptId (link::parseInstanceId (linkXml->getStringAttribute ("id")).value_or (link::kNoInstance), isFresh);
+
+        // The restored windows bring their own ids: what the closed plugins were wired to is gone.
+        for (auto& closed : closedPlugins)
+        {
+            closed.wires.reset();
+            closed.nodePosition.reset();
+        }
 
         for (auto id : allWindowIds())
             closeOne (id);
@@ -1138,8 +1579,31 @@ struct RackSession::Impl : private juce::Timer,
         engine.setChainOrder (liveOrder);
         rememberMissingPositions (fullOrder);
 
+        // Wiring (after the plugins, whose ports decide what is possible; missing ones keep their wires)
+        if (auto* wiringXml = xml->getChildByName ("WIRING"))
+            setCustomWiring (engine::Wiring::fromXml (*wiringXml));
+
+        if (auto* nodes = xml->getChildByName ("WIRENODES"))
+        {
+            for (auto* e : nodes->getChildWithTagNameIterator ("NODE"))
+            {
+                const auto node = engine::parseNodeRef (e->getStringAttribute ("ref"));
+
+                if (node.has_value() && e->hasAttribute ("x") && e->hasAttribute ("y")
+                     && (! node->isPlugin() || hasWindow (node->id)))
+                    setNodePosition (*node, juce::Point<float> ((float) e->getDoubleAttribute ("x"),
+                                                                (float) e->getDoubleAttribute ("y")));
+            }
+        }
+
         if (auto r = engine::parseRouting (xml->getStringAttribute ("routing")))
+        {
+            // Without a saved wiring, wired starts from serial, not from the mode the previous rack happened to be in.
+            if (*r == engine::Routing::wired && ! engine.getCustomWiring().has_value())
+                engine.setRouting (engine::Routing::serial);
+
             engine.setRouting (*r);
+        }
 
         setEditorSize ({ xml->getIntAttribute ("editorW", 0), xml->getIntAttribute ("editorH", 0) });
 
@@ -1198,10 +1662,599 @@ struct RackSession::Impl : private juce::Timer,
         const auto f = wm.getFocusedWindow();
 
         if (f == wm::kNoWindow)
+        {
+            if (sender != nullptr)
+                fail (dispatcher + ": no plugin is focused");
+
             return std::nullopt;
+        }
 
         return f;
     }
+
+    /** "in", "sc", "out", "id:N" or "focused", or "@RACK/NODE" with a node of another rack; reports what is wrong with it.
+        A node of this rack always comes back without the rack. mayBeGone: a rack given by its id needn't exist. */
+    std::optional<engine::NodeRef> resolveNode (const juce::String& text, const juce::String& dispatcher, bool mayBeGone)
+    {
+        if (text.startsWithChar ('@'))
+        {
+            const auto rackText = text.substring (1).upToLastOccurrenceOf ("/", false, false);
+            const auto node = engine::parseNodeRef (text.fromLastOccurrenceOf ("/", false, false));
+
+            if (! text.containsChar ('/') || rackText.isEmpty() || ! node.has_value() || node->isRemote())
+            {
+                fail (dispatcher + ": '" + text + "' is not a node of another rack (expected e.g. @Drums/id:2 or @Drums/out)");
+                return std::nullopt;
+            }
+
+            const auto givenId = link::parseInstanceId (rackText);
+            const auto rack = mayBeGone && givenId.has_value() && rackLink->resolve (*givenId) == link::kNoInstance
+                                ? givenId : resolveRack (rackText, dispatcher);
+
+            if (! rack.has_value())
+                return std::nullopt;
+
+            if (*rack != rackLink->getId())
+                return engine::NodeRef::remote (*rack, *node);
+
+            return resolveNode (engine::toString (*node), dispatcher, mayBeGone);
+        }
+
+        if (text.equalsIgnoreCase ("focused"))
+        {
+            if (const auto f = wm.getFocusedWindow(); f != wm::kNoWindow)
+                return engine::NodeRef::plugin (f);
+
+            fail (dispatcher + ": no plugin is focused");
+            return std::nullopt;
+        }
+
+        const auto node = engine::parseNodeRef (text);
+
+        if (! node.has_value())
+            fail (dispatcher + ": '" + text + "' is not a node (in, sc, out, id:N or focused)");
+        else if (node->isPlugin() && ! hasWindow (node->id))
+            fail (dispatcher + ": there is no plugin " + engine::toString (*node));
+        else
+            return node;
+
+        return std::nullopt;
+    }
+
+    /** wire FROM TO [type] / unwire FROM TO [type | all] */
+    bool dispatchWire (const juce::String& d, const juce::String& args)
+    {
+        const auto adding = d == "wire";
+        const auto tokens = splitQuoted (args, " \t,");
+
+        if (tokens.size() < 2 || tokens.size() > 3)
+            return fail (adding ? "wire: expected FROM TO [audio|sidechain|midi], e.g. \"wire in id:1\""
+                                : "unwire: expected FROM TO [audio|sidechain|midi|all], e.g. \"unwire in id:1\"");
+
+        const auto from = resolveNode (tokens[0], d, ! adding);
+
+        if (! from.has_value())
+            return true;
+
+        const auto to = resolveNode (tokens[1], d, false);
+
+        if (! to.has_value())
+            return true;
+
+        const auto type = engine::parseWireType (tokens[2]);
+        const auto all = ! adding && (tokens.size() == 2 || tokens[2].equalsIgnoreCase ("all"));
+
+        if (tokens.size() == 3 && ! type.has_value() && ! all)
+            return fail (d + ": '" + tokens[2] + "' is not a wire type (audio, sidechain" + (adding ? " or midi)" : ", midi or all)"));
+
+        // A wire belongs to the rack it ends in.
+        if (to->isRemote())
+        {
+            const auto start = from->instance == to->instance ? from->withoutInstance()
+                             : from->isRemote()               ? *from
+                                                              : engine::NodeRef::remote (rackLink->getId(), *from);
+
+            return forward (to->instance, d + " " + engine::toString (start) + " " + engine::toString (to->withoutInstance())
+                                            + (tokens.size() == 3 ? " " + tokens[2] : juce::String()));
+        }
+
+        if (adding)
+        {
+            juce::String whyNot;
+            const engine::Wire wire { *from, *to, type.value_or (engine::WireType::audio) };
+
+            // What the engine can't know: the ports of the other racks and the loops through them.
+            if (rackLink->isOn() && ! LinkGraph (rackLink->getRacks()).canConnect (rackLink->getId(), wire, whyNot))
+                return fail ("wire: " + whyNot);
+
+            if (! editWiring ([&] (engine::Wiring& w)
+                              { return w.connect (wire, [this] (engine::NodeRef n) { return engine.getNodeCaps (n); }, &whyNot); }))
+                return whyNot.isEmpty() ? true : fail ("wire: " + whyNot);      // (empty: reported already)
+
+            return true;
+        }
+
+        const auto removed = editWiring ([&] (engine::Wiring& wiring)
+        {
+            bool any = false;
+
+            for (auto t : { engine::WireType::audio, engine::WireType::sidechain, engine::WireType::midi })
+                if (all || t == *type)
+                    any = wiring.disconnect ({ *from, *to, t }) || any;
+
+            return any;
+        });
+
+        if (! removed)
+            return fail ("unwire: there is no " + (all ? juce::String() : juce::String (engine::toString (*type)) + " ")
+                           + "wire from " + engine::toString (*from) + " to " + engine::toString (*to));
+
+        return true;
+    }
+
+    /** wiring reset | clear | set WIRES | restore MODE [WIRES] | place NODE X Y [NODE X Y ...] | place NODE auto | arrange | lane N | lane auto */
+    bool dispatchWiring (const juce::String& args)
+    {
+        const auto what = args.upToFirstOccurrenceOf (" ", false, false).toLowerCase();
+        const auto rest = args.fromFirstOccurrenceOf (" ", false, false).trim();
+
+        if (rest.isEmpty() && what == "reset")
+        {
+            playWiring (engine.getImpliedWiring (engine::Routing::serial));
+            return true;
+        }
+
+        if (rest.isEmpty() && what == "clear")
+        {
+            playWiring ({});
+            return true;
+        }
+
+        if (rest.isEmpty() && what == "arrange")
+        {
+            clearNodePositions();
+            reportLinkChange();
+            return true;
+        }
+
+        if (what == "set")
+        {
+            juce::String error;
+            const auto wiring = wiringFromText (rest, error);
+
+            if (! wiring.has_value())
+                return fail ("wiring set: " + error);
+
+            if (closesLinkLoop (withoutUnknownWindows (*wiring)))
+                return fail (juce::String ("wiring set: ") + kLinkLoopText);
+
+            playWiring (*wiring);
+            return true;
+        }
+
+        if (what == "restore")
+        {
+            WiringSnapshot snapshot;
+            const auto routing = engine::parseRouting (rest.upToFirstOccurrenceOf (" ", false, false));
+            const auto wires = rest.fromFirstOccurrenceOf (" ", false, false).trim();
+
+            if (! routing.has_value())
+                return fail ("wiring restore: expected a routing mode and the wires (got '" + rest + "')");
+
+            snapshot.routing = *routing;
+
+            if (wires.isNotEmpty())
+            {
+                juce::String error;
+                snapshot.custom = wiringFromText (wires, error);
+
+                if (! snapshot.custom.has_value())
+                    return fail ("wiring restore: " + error);
+
+                if (*routing == engine::Routing::wired && closesLinkLoop (withoutUnknownWindows (*snapshot.custom)))
+                    return fail (juce::String ("wiring restore: ") + kLinkLoopText);
+            }
+
+            restoreWiringSnapshot (snapshot);
+            return true;
+        }
+
+        if (what == "place")
+        {
+            const auto tokens = splitQuoted (rest, " \t,");
+            const auto automatic = tokens.size() == 2 && tokens[1].equalsIgnoreCase ("auto");
+            std::vector<std::pair<engine::NodeRef, std::optional<juce::Point<float>>>> places;
+
+            // The wiring editor of another rack places all nodes with one command.
+            for (int i = 0; i < juce::jmax (1, tokens.size()); i += 3)
+            {
+                const auto x = parseNumber (tokens[i + 1]), y = parseNumber (tokens[i + 2]);
+
+                if (! automatic && (tokens.size() % 3 != 0 || ! x.has_value() || ! y.has_value()))
+                    return fail ("wiring place: expected NODE X Y or NODE auto (got '" + rest + "')");
+
+                const auto node = resolveNode (tokens[i], "wiring place", false);
+
+                if (! node.has_value())
+                    return true;
+
+                if (node->isRemote())
+                    return fail ("wiring place: " + tokens[i] + " is in another rack");
+
+                places.emplace_back (*node, automatic ? std::nullopt : std::optional (juce::Point<float> ((float) *x, (float) *y)));
+            }
+
+            for (auto& [node, position] : places)
+                setNodePosition (node, position);
+
+            reportLinkChange();
+            return true;
+        }
+
+        if (what == "lane")
+        {
+            const auto n = parseInt (rest);
+
+            if (! rest.equalsIgnoreCase ("auto") && (! n.has_value() || *n < 0 || *n > kMaxLane))
+                return fail ("wiring lane: expected a number from 0 or auto (got '" + rest + "')");
+
+            lane = n.value_or (-1);
+            rackEdited();
+            return true;
+        }
+
+        return fail ("wiring: expected reset or clear, set WIRES, restore MODE [WIRES], place NODE X Y, arrange or lane N (got '"
+                       + args + "'); \"exec wiring\" opens the editor");
+    }
+
+    //== other racks ============================================================================================
+    static constexpr const char* kLinkLoopText = "That would create a feedback loop through another rack";
+
+    using Reply = SessionLink::Reply;
+
+    /** Set while a command runs whose sender wants to know how it went. */
+    struct Command
+    {
+        bool isRemote = false;      // from another rack
+        juce::String error;         // the first one
+        Reply reply;                // taken by a command that another rack has to answer
+        bool forwarded = false;
+    };
+
+    /** Runs the line here with its errors going to 'c'. */
+    bool runCommand (Command& c, const juce::String& line)
+    {
+        const juce::ScopedValueSetter<Command*> current (sender, &c);
+        return dispatchLine (line);
+    }
+
+    static juce::String notUnderstood (const juce::String& line)
+    {
+        return "'" + line.trim() + "' couldn't be run";
+    }
+
+    void dispatchTo (link::InstanceId to, const juce::String& line, const Reply& reply)
+    {
+        JUCE_ASSERT_MESSAGE_THREAD
+
+        if (to == link::kNoInstance || to == rackLink->getId())
+        {
+            if (reply == nullptr)
+            {
+                dispatchLine (line);
+                return;
+            }
+
+            Command c;
+            c.reply = reply;
+            const auto handled = runCommand (c, line);
+
+            if (! c.forwarded)
+                reply (c.error.isNotEmpty() ? juce::Result::fail (c.error)
+                                            : handled ? juce::Result::ok() : juce::Result::fail (notUnderstood (line)));
+
+            return;
+        }
+
+        const auto finish = reply != nullptr ? reply : Reply ([this] (juce::Result r)
+        {
+            if (r.failed())
+                fail (r.getErrorMessage());
+        });
+
+        if (const auto whyNot = whyNotFromOtherRack (line); whyNot.isNotEmpty())
+            finish (juce::Result::fail (whyNot));
+        else
+            rackLink->send (to, line, finish);
+    }
+
+    /** Sends a command on; its answer goes to whoever sent the current one. */
+    bool forward (link::InstanceId to, const juce::String& line)
+    {
+        if (sender == nullptr)
+        {
+            dispatchTo (to, line, {});
+            return true;
+        }
+
+        if (sender->isRemote)
+            return fail ("A command from another rack can't be sent on");
+
+        sender->forwarded = true;
+        dispatchTo (to, line, sender->reply);
+        return true;
+    }
+
+    /** on @RACK DISPATCHER ARGS */
+    bool dispatchOn (const juce::String& args)
+    {
+        bool quoted = false;
+        int end = 0;
+
+        while (end < args.length() && (quoted || ! juce::String (" \t,").containsChar (args[end])))
+            if (args[end++] == '"')
+                quoted = ! quoted;
+
+        auto rack = args.substring (0, end).removeCharacters ("\"");
+        const auto line = args.substring (end + 1).trim();
+
+        if (rack.startsWithChar ('@'))
+            rack = rack.substring (1);
+
+        if (rack.isEmpty() || line.isEmpty())
+            return fail ("on: expected a rack and a dispatcher, e.g. \"on @Drums bypass id:2\"");
+
+        const auto to = resolveRack (rack, "on");
+
+        if (! to.has_value())
+            return true;
+
+        if (const auto whyNot = whyNotFromOtherRack (line); whyNot.isNotEmpty())
+            return fail ("on: " + whyNot);
+
+        if (*to != rackLink->getId())
+            return forward (*to, line);
+
+        dispatchLine (line);
+        return true;
+    }
+
+    /** A rack by its id or its name; reports what is wrong with it. */
+    std::optional<link::InstanceId> resolveRack (const juce::String& text, const juce::String& dispatcher)
+    {
+        const auto wanted = text.trim();
+
+        if (const auto id = link::parseInstanceId (wanted))
+        {
+            if (const auto rack = rackLink->resolve (*id); rack != link::kNoInstance)
+                return rack;
+        }
+        else
+        {
+            std::vector<link::InstanceId> found;
+
+            for (auto& r : rackLink->getRacks())
+                if (r.name.equalsIgnoreCase (wanted))
+                    found.push_back (r.id);
+
+            if (found.size() == 1)
+                return found.front();
+
+            if (found.size() > 1)
+            {
+                fail (dispatcher + ": several racks are called '" + wanted + "' (rackname gives one another name)");
+                return std::nullopt;
+            }
+        }
+
+        fail (dispatcher + ": there is no rack '" + wanted + "' in the project"
+                + (rackLink->isStarted() && ! rackLink->isOn() ? " (rack:link is off)" : ""));
+        return std::nullopt;
+    }
+
+    /** Whether hearing this wiring closes a feedback loop through other racks (that isn't there already). */
+    bool closesLinkLoop (const engine::Wiring& wiring) const
+    {
+        if (! rackLink->isOn() || ! rackLink->hasOthers())
+            return false;
+
+        auto racks = rackLink->getRacks();
+        const auto before = LinkGraph (racks).findVictims();
+
+        for (auto& r : racks)
+            if (r.isSelf)
+                r.wiring = wiring;
+
+        const auto after = LinkGraph (racks).findVictims();
+        return ! std::includes (before.begin(), before.end(), after.begin(), after.end());
+    }
+
+    static juce::String cleanRackName (const juce::String& name)
+    {
+        return name.replaceCharacters ("\"\t\r\n", "'   ").trim().substring (0, kMaxRackNameLength).trimEnd();
+    }
+
+    /** The name or the lane was changed. */
+    void rackEdited()
+    {
+        snapshotDirty = true;
+        rackLink->changed();
+        projectChanged();
+        reportLinkChange();
+    }
+
+    /** For what no other listener call tells: at once, the link does it with some delay (and only if it is started). */
+    void reportLinkChange()
+    {
+        callListeners ([] (Listener& l) { l.linkChanged(); });
+    }
+
+    /** Tells the host, not in the middle of whatever is going on. */
+    void projectChanged()
+    {
+        if (owner.onProjectChanged == nullptr || restoring || projectChangePosted)
+            return;
+
+        projectChangePosted = juce::MessageManager::callAsync ([this, flag = alive]
+        {
+            if (! *flag)
+                return;
+
+            projectChangePosted = false;
+
+            if (owner.onProjectChanged != nullptr)
+                owner.onProjectChanged();
+        });
+    }
+
+    void setTrackProperties (const std::optional<juce::String>& name, std::optional<juce::Colour> colour)
+    {
+        if (! juce::MessageManager::existsAndIsCurrentThread())
+        {
+            juce::MessageManager::callAsync ([this, flag = alive, name, colour]
+            {
+                if (*flag)
+                    setTrackProperties (name, colour);
+            });
+            return;
+        }
+
+        const auto newName = cleanRackName (name.value_or (juce::String()));
+        const auto newColour = colour.value_or (juce::Colour()).withAlpha (colour.has_value() ? 1.0f : 0.0f);
+
+        if (newName == trackName && newColour == trackColour)
+            return;
+
+        trackName = newName;
+        trackColour = newColour;
+        rackLink->changed();
+        reportLinkChange();
+    }
+
+    //== SessionLink::Client ====================================================================================
+    RackInfo describeRack() const override
+    {
+        RackInfo r;
+        r.name = ownName.isNotEmpty() ? ownName : trackName;
+        r.ownName = ownName.isNotEmpty();
+        r.colour = trackColour;
+        r.instrument = instrument;
+        r.lane = lane;
+        r.routing = engine.getRouting();
+        r.wiring = engine.getEffectiveWiring();
+        r.custom = engine.getCustomWiring();
+        r.totalLatency = engine.getTotalLatency();
+        r.renamed = reopenedNodes;
+
+        if (engine.isPrepared())
+        {
+            r.sampleRate = engine.getSampleRate();
+            r.maxBlockSize = engine.getMaxBlockSize();
+        }
+
+        const auto add = [&] (engine::NodeRef ref) -> RackNode&
+        {
+            RackNode n;
+            n.ref = ref;
+            n.caps = engine.getNodeCaps (ref);
+            n.arrival = engine.getArrivalLatency (ref);
+            n.outLatency = engine.getNodeLatency (ref);
+            n.position = getNodePosition (ref);
+            r.nodes.push_back (std::move (n));
+            return r.nodes.back();
+        };
+
+        add (engine::NodeRef::in());
+
+        if (! instrument)
+            add (engine::NodeRef::sidechain());
+
+        for (auto id : fullChainOrder())
+        {
+            auto& n = add (engine::NodeRef::plugin (id));
+            n.name = getWindowTitle (id);
+
+            if (const auto it = missing.find (id); it != missing.end())
+            {
+                n.missing = true;
+                n.manufacturer = it->second.description.manufacturerName;
+            }
+            else if (const auto* p = engine.getPlugin (id))
+            {
+                n.manufacturer = p->getDescription().manufacturerName;
+                n.bypassed = p->isBypassed();
+                n.crashed = p->hasCrashed();
+                n.latency = p->getLatencySamples();
+            }
+        }
+
+        add (engine::NodeRef::out());
+        return r;
+    }
+
+    bool isLoading() const override
+    {
+        const juce::ScopedLock sl (pendingLock);
+        return restoring || pendingState != nullptr;
+    }
+
+    void renameRemoteNodes (const SessionLink::NodeMap& names) override
+    {
+        const auto rename = [&names] (engine::NodeRef& n)
+        {
+            if (const auto it = names.find (n); it != names.end())
+                n = it->second;
+        };
+
+        beginBatch();
+
+        if (const auto custom = engine.getCustomWiring(); custom.has_value())
+        {
+            engine::Wiring wiring;
+
+            for (auto w : custom->getWires())
+            {
+                rename (w.from);
+                wiring.connect (w, [] (engine::NodeRef) { return engine::NodeCaps { true, true, true, true, true }; });
+            }
+
+            engine.setWiring (wiring);
+        }
+
+        for (auto& closed : closedPlugins)
+            if (closed.wires.has_value())
+                for (auto* wires : { &closed.wires->wires, &closed.wires->bridges })
+                    for (auto& w : *wires)
+                        rename (w.from);
+
+        chainDirty = true;
+        endBatch();
+        flush (false, false);
+        projectChanged();
+    }
+
+    /** Behaves like the same line typed here, but for the errors, which go back. */
+    juce::Result runRemoteCommand (link::InstanceId, const juce::String& line) override
+    {
+        if (isLoading())
+            return juce::Result::fail ("The other rack is still loading");
+
+        if (const auto whyNot = whyNotFromOtherRack (line); whyNot.isNotEmpty())
+            return juce::Result::fail (whyNot);
+
+        Command c;
+        c.isRemote = true;
+        const auto handled = runCommand (c, line);
+
+        if (c.error.isNotEmpty() || ! handled)
+            return juce::Result::fail (c.error.isNotEmpty() ? c.error : notUnderstood (line));
+
+        projectChanged();
+        rackLink->update();     // whoever gets the answer finds the result in the snapshot
+        return juce::Result::ok();
+    }
+
+    void linkChanged() override     { reportLinkChange(); }
 
     void startRescan()
     {
@@ -1329,8 +2382,9 @@ struct RackSession::Impl : private juce::Timer,
 
             if (mode == "next" || mode == "prev")
             {
+                constexpr int numModes = (int) engine::Routing::wired + 1;
                 const auto current = (int) engine.getRouting();
-                r = (engine::Routing) ((current + (mode == "next" ? 1 : 2)) % 3);
+                r = (engine::Routing) ((current + (mode == "next" ? 1 : numModes - 1)) % numModes);
             }
             else
             {
@@ -1338,16 +2392,49 @@ struct RackSession::Impl : private juce::Timer,
             }
 
             if (! r.has_value())
-                return fail ("routing: expected serial, parallel, workspaces or next (got '" + args + "')");
+                return fail ("routing: expected serial, parallel, workspaces, wired, next or prev (got '" + args + "')");
 
             if (*r != engine.getRouting())
             {
                 syncEngineWorkspaces();
                 engine.setRouting (*r);
                 chainChanged();
+                projectChanged();
             }
 
             return true;
+        }
+
+        if (d == "wire" || d == "unwire")
+            return dispatchWire (d, args);
+
+        if (d == "wiring")
+            return dispatchWiring (args);
+
+        if (d == "on")
+            return dispatchOn (args);
+
+        if (d == "rackname")
+        {
+            ownName = cleanRackName (args.unquoted());
+            rackEdited();
+            return true;
+        }
+
+        if (d == "showplugin")
+        {
+            const auto id = parseIdToken (args.upToFirstOccurrenceOf (" ", false, false));
+
+            if (! id.has_value())
+                return fail ("showplugin: expected id:N (got '" + args + "')");
+
+            if (! hasWindow (*id))
+                return fail ("showplugin: there is no window id:" + juce::String ((juce::int64) *id));
+
+            if (missing.count (*id) > 0)
+                return fail (getWindowTitle (*id) + " is not installed");
+
+            return uiCommand (d, args) || fail ("showplugin: " + getWindowTitle (*id) + " can't be shown at the moment");
         }
 
         if (d == "chainmove")
@@ -1564,21 +2651,7 @@ struct RackSession::Impl : private juce::Timer,
 
     bool dispatchLine (const juce::String& lineIn)
     {
-        auto line = lineIn.trim();
-
-        if (line.startsWithIgnoreCase ("dispatch "))
-            line = line.substring (9).trim();
-
-        if (line.isEmpty())
-            return false;
-
-        const auto firstBreak = line.indexOfAnyOf (" \t,");
-        auto dispatcher = firstBreak >= 0 ? line.substring (0, firstBreak) : line;
-        auto args = firstBreak >= 0 ? line.substring (firstBreak + 1).trim() : juce::String();
-
-        if (args.startsWithChar (','))
-            args = args.substring (1).trim();
-
+        const auto [dispatcher, args] = splitLine (lineIn);
         return dispatch (dispatcher, args);
     }
 
@@ -1748,7 +2821,20 @@ struct RackSession::Impl : private juce::Timer,
     std::map<wm::WindowId, MissingPlugin> missing;
     std::vector<ClosedPlugin> closedPlugins;            // oldest first, at most kMaxClosedPlugins
     std::map<wm::WindowId, int> engineWorkspaces;
+    std::map<engine::NodeRef, juce::Point<float>> nodePositions;    // of the wiring editor
     std::set<wm::WindowId> crashReported;
+
+    // This rack among the others of the project (SessionLink)
+    std::unique_ptr<SessionLink> rackLink;              // always there, until the session is destroyed
+    juce::String ownName, trackName;                    // the user's (saved), the host's
+    juce::Colour trackColour;                           // transparent = unknown
+    int lane = -1;                                      // in the wiring editor, -1 = none
+    std::vector<std::pair<engine::NodeRef, engine::NodeRef>> reopenedNodes;  // old and new node of reopened plugins
+    bool hasIdentity = false;                           // a state was applied, so the id isn't up for grabs any more
+    bool restoring = false;
+    bool projectChangePosted = false;
+    std::vector<int> lastPluginLatencies;               // as last seen by the timer
+    Command* sender = nullptr;                          // of the command that is running, if it wants to know the outcome
 
     juce::Array<Listener*> listeners;
     int batchDepth = 0;
@@ -1757,6 +2843,7 @@ struct RackSession::Impl : private juce::Timer,
     std::atomic<bool> stateRestored { false };
     bool execOnceDone = false;
     wm::Point editorSize;
+    juce::NamedValueSet uiMemory;
 
     juce::CriticalSection pendingLock;
     std::unique_ptr<juce::MemoryBlock> pendingState;     // setState from another thread, not applied yet
@@ -1790,6 +2877,8 @@ RackSession::~RackSession()
     impl->wm.onChange = nullptr;
     impl->engine.onLatencyChanged = nullptr;
     onLatencyChanged = nullptr;
+    onProjectChanged = nullptr;
+    impl->rackLink.reset();
 
     for (auto id : impl->engine.getPluginIds())
         impl->engine.removePlugin (id).reset();
@@ -1835,6 +2924,57 @@ juce::String RackSession::getMissingDescription (wm::WindowId id) const
 
 juce::String RackSession::getWindowTitle (wm::WindowId id) const   { return impl->getWindowTitle (id); }
 
+engine::Wiring RackSession::getWiring() const                      { return impl->engine.getEffectiveWiring(); }
+
+bool RackSession::editWiring (const std::function<bool (engine::Wiring&)>& fn)
+{
+    return impl->editWiring (fn);
+}
+
+RackSession::WiringSnapshot RackSession::getWiringSnapshot() const { return impl->getWiringSnapshot(); }
+void RackSession::restoreWiringSnapshot (const WiringSnapshot& s)  { impl->restoreWiringSnapshot (s); }
+
+std::optional<juce::Point<float>> RackSession::getNodePosition (engine::NodeRef node) const
+{
+    return impl->getNodePosition (node);
+}
+
+void RackSession::setNodePosition (engine::NodeRef node, std::optional<juce::Point<float>> position)
+{
+    impl->setNodePosition (node, position);
+}
+
+void RackSession::clearNodePositions()
+{
+    impl->clearNodePositions();
+}
+
+void RackSession::startLink (const juce::String& groupKeyForTests) { impl->rackLink->start (groupKeyForTests); }
+void RackSession::stopLink()                                       { impl->rackLink->stop(); }
+bool RackSession::isLinkOn() const noexcept                        { return impl->rackLink->isOn(); }
+bool RackSession::isLinked() const noexcept                        { return impl->rackLink->hasOthers(); }
+link::InstanceId RackSession::getLinkId() const noexcept           { return impl->rackLink->getId(); }
+std::vector<RackInfo> RackSession::getLinkedRacks() const          { return impl->rackLink->getRacks(); }
+void RackSession::setLinkFastPolling (bool fast)                   { impl->rackLink->setFastPolling (fast); }
+
+void RackSession::dispatchTo (link::InstanceId to, const juce::String& line, std::function<void (juce::Result)> reply)
+{
+    impl->dispatchTo (to, line, reply);
+}
+
+juce::String RackSession::getRackName() const                      { return impl->rackLink->getOwnName(); }
+
+void RackSession::setTrackProperties (const std::optional<juce::String>& name, std::optional<juce::Colour> colour)
+{
+    impl->setTrackProperties (name, colour);
+}
+
+bool RackSession::hasIncomingCrossWires() const
+{
+    const auto wiring = impl->engine.getEffectiveWiring();
+    return std::any_of (wiring.getWires().begin(), wiring.getWires().end(), [] (const engine::Wire& w) { return w.from.isRemote(); });
+}
+
 bool RackSession::dispatch (const juce::String& dispatcher, const juce::String& args)
 {
     return impl->dispatch (dispatcher, args);
@@ -1847,12 +2987,14 @@ void RackSession::getState (juce::MemoryBlock& dest)               { impl->getSt
 void RackSession::setState (const void* data, int sizeInBytes)     { impl->setState (data, sizeInBytes); }
 bool RackSession::wasStateRestored() const noexcept                { return impl->stateRestored.load(); }
 
+juce::NamedValueSet& RackSession::getUiMemory() noexcept          { return impl->uiMemory; }
 wm::Point RackSession::getEditorSize() const noexcept              { return impl->editorSize; }
 void RackSession::setEditorSize (wm::Point size)                   { impl->setEditorSize (size); }
 
 void RackSession::prepare (double sampleRate, int maxBlockSize, int mainInputChannels, int sidechainChannels,
                            bool nonRealtime)
 {
+    impl->rackLink->prepare (sampleRate, maxBlockSize);     // first: the engine asks for the latencies
     impl->engine.prepare (sampleRate, maxBlockSize, mainInputChannels, sidechainChannels, nonRealtime);
 }
 

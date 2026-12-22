@@ -25,7 +25,7 @@ The public headers under `Source/` are part of this contract. Read the header of
 
 ```
 CMakeLists.txt            targets: TileRack (VST3+Standalone), TileRackInstrument (VST3), TileRackScanner (exe),
-                          TileRackTests (everything), TRTest_wm / _cfg / _engine / _catalog / _session (per area)
+                          TileRackTests (everything), TRTest_wm / _cfg / _engine / _catalog / _link / _session (per area)
 build.ps1                 full build:  powershell -ExecutionPolicy Bypass -File build.ps1 [-Target a,b]
 tools/compile.ps1         compile single files in a PRIVATE build dir (no link)
 tools/test.ps1            build + run one test runner in a PRIVATE build dir
@@ -35,11 +35,13 @@ Source/wm/                window-manager model (pure logic)               -> are
 Source/cfg/, Source/util/ config parser, key names, bezier, paths, fuzzy  -> area "cfg"
 Source/engine/            hosted plugin wrapper, rack engine, macros      -> area "engine"
 Source/catalog/, Scanner/ plugin list, out-of-process scanner             -> area "catalog"
+Source/link/              how instances find each other, taps between them -> area "link"
 Source/session/           RackSession hub                                 -> area "session"
 Source/ui/                everything visual (several areas, see 11)
 Source/PluginProcessor.*, Source/PluginEditor.*                           -> area "integration"
 Tests/framework/          test framework (+ FakePlugins from area engine)
 Tests/unit/<area>/        tests per area
+Tests/vst3/               TileRack Test Probe, a VST3 plugin that only the integration tests load
 ```
 
 ## 2. Conventions
@@ -204,6 +206,9 @@ visibility, focus history, next ids. `fromValueTree` restores exactly (round tri
 
 ## 4. Config (Source/cfg, header `cfg/Config.h`)
 
+(In builds with `TILERACK_DEV_TOOLS` the environment variable `TILERACK_DATA_DIR`, an absolute path, replaces the folder
+`%APPDATA%\TileRack` with everything in it: for tests that load the finished plugins.)
+
 File: `%APPDATA%\TileRack\tilerack.conf` (created from `Config::defaultConfigText()` on first run; shared by all
 instances; hot-reloaded by `ConfigManager` when the file changes; a red banner shows errors).
 
@@ -229,8 +234,8 @@ animations: enabled, + bezier/animation lines · dwindle: pseudotile, preserve_s
 split_width_multiplier, smart_split · master: mfact, new_status, new_on_top, orientation · input: follow_mouse (0/1;
 2/3 → 1), mouse_binds_over_plugins=false (TileRack) · binds: scroll_event_delay=300 (ms, 0..2000) · misc:
 background_color, wallpaper (TileRack), disable_hyprland_logo / disable_splash_rendering (→ showSplash
-= false) · group: auto_group=true, groupbar { enabled, height, col.active, col.inactive } · rack: routing, titlebars, titlebar_height,
-fit, auto_pseudo, insert_after_focused, scan_paths (separated by `;` or `,`), scan_timeout, crash_guard, workspaces
+= false) · group: auto_group=true, groupbar { enabled, height, col.active, col.inactive } · rack: routing (serial, parallel, workspaces, wired),
+titlebars, titlebar_height, fit, auto_pseudo, insert_after_focused, auto_wire=true, link=true, link_latency=0 (samples, 0..65536, 0 = automatic), scan_paths (separated by `;` or `,`), scan_timeout, crash_guard, workspaces
 (1..10), font · bar: enabled, position, height, modules_left, modules_center, modules_right (comma separated).
 
 Colours: `rgba(RRGGBBAA)`, `rgb(RRGGBB)`, `0xAARRGGBB`, `rgba(r, g, b, a)` (a = 0..1), `rgb(r, g, b)`. Gradients: up
@@ -279,6 +284,7 @@ bind = $mainMod, P, pseudo                     bind = $mainMod, J, togglesplit
 bind = $mainMod, B, bypass                     bind = $mainMod, R, exec, rack
 bind = $mainMod, H, exec, help                 bind = $mainMod, F1, exec, help
 bind = $mainMod, C, exec, config               bind = $mainMod SHIFT, T, reopenclosed
+bind = $mainMod, N, exec, wiring               bind = $mainMod SHIFT, N, exec, wiring project
 bind = $mainMod, G, togglegroup                bind = $mainMod, W, changegroupactive, f
 bind = $mainMod SHIFT, W, changegroupactive, b bind = $mainMod SHIFT, G, moveoutofgroup
 bind = $mainMod CTRL SHIFT, arrows, moveintogroup, l/r/u/d   (four binds)
@@ -337,6 +343,36 @@ never reaches the plugin), hence setlayout on ALT+T and ALT+H as the help bind t
 * Instrument variant (mainInputChannels 0): io starts silent.
 * Any block size: chunk to maxBlockSize (split MIDI by sample position). Play head forwarded per block via
   `instance.setPlayHead`. Non-realtime flag forwarded (`setNonRealtime`) when it changes.
+* Routing wired: a directed acyclic graph, the **custom wiring** (`engine/Wiring.h`), instead of chains.
+  - Nodes: `in` (main input + host MIDI), `sc` (host sidechain bus, FX variant only), `id:N` (a plugin), `out`. Wires:
+    `audio` (audio out → main in), `sidechain` (audio out → sidechain in), `midi` (MIDI out → MIDI in; `out` has none).
+    Several wires into one port are summed (MIDI merged); an output feeds any number of inputs. No duplicates, no
+    self-connections, no loops (all three types count, they share one processing order).
+  - The custom wiring is kept in every routing mode and heard only in wired. `setRouting (wired)` without one creates
+    it from the mode being left, so the sound doesn't change. The **effective wiring** is what is heard: the custom one
+    in wired mode, else the one the classic mode amounts to (`Wiring::implied`, computed, never stored). Wired mode
+    without a custom wiring (after `clearCustomWiring`) plays like serial.
+  - `setWiring` drops impossible wires and returns false if there were any. `addPlugin` / `removePlugin` never change
+    the custom wiring. A wired id without a plugin (missing placeholder) passes audio and MIDI through.
+  - Rendering: every plugin once per block in topological order, also when it doesn't reach `out`. No audio wire in →
+    silence; nothing wired into `out` → silence.
+  - Latency: arrival (n) = the longest path from the inputs to n over audio and sidechain wires; every wire is delayed
+    by arrival (to) − out (from), so sidechains are aligned with the main signal too (the classic modes feed the host's
+    sidechain undelayed). Total = arrival (out). MIDI is not delayed. An unchanged wire keeps its delay line across a
+    rebuild; a new wire, or one whose delay changed, fades in over ~10 ms. Removing a MIDI wire, also by switching to
+    a classic mode, sends all-notes-off to the plugin it fed.
+  - Sidechain on demand: a wire into a plugin's sidechain works without a host sidechain (and in the instrument
+    variant). The plugin is then re-prepared with the bus enabled while the published plan passes it through (a short
+    gap in that plugin). If it refuses the bus it loses that port; the custom wiring keeps the wire, the effective one
+    doesn't show it.
+* Remote nodes (`engine/Remote.h`, for linked racks, 5.5): `NodeRef::remote (instance, node)`, text
+  `@0123456789abcdef/id:3`, is a node of another rack and may only be the source of a wire. `setRemoteSources` gives
+  the engine an object per remote node that delivers its audio and MIDI; `getLatency()` of it counts like the output
+  latency of a local node, so the rack's other branches are delayed to match and the total rises. No object = silence,
+  latency 0. MIDI from another rack lags like its audio, and local MIDI into the same node is delayed to match.
+  `setTaps` gives it a sink per local node (`in`, `sc`, `id:N`, `out`) that gets the node's output in every routing
+  mode. `getNodeLatency (node)` = samples by which a node's output lags the rack's input. Shared pointers are released
+  on the message thread, after the audio thread has let go.
 * `getLoad`: `juce::AudioProcessLoadMeasurer` or equivalent, smoothed.
 * `onLatencyChanged` fires on the message thread when the total changes (after add/remove/reorder/routing/latency).
 
@@ -360,6 +396,21 @@ RackSession::InstanceFactory: maps description names to Specs) for session tests
 * State: mappings by (macro, window id, parameter index, cached name). Unmapped on window close.
 
 ---------------------------------------------------------------------------------------------------------------------
+
+### 5.5 Instance link (Source/link, `tr::link`)
+Lets the TileRack instances of a DAW find each other and pass audio and MIDI. Effect and instrument are different DLLs and
+some DAWs use helper processes, so instances share nothing but **named shared memory**
+(`Local\TileRack.link.<protocol>.<group>...`): no pointers, no JUCE types, no network, no threads of its own.
+* **Group** = the DAW process. A helper process belongs to its parent if the parent is older and one of both executables
+  lies in the other's install folder (at least 3 levels deep). Projects open in the same DAW process are one group.
+* `Hub` (message thread, polls at ~10 Hz, ~30 Hz on request): registry (128 instances), one snapshot text per instance
+  (512 KB), mailbox with replies (64 KB per message; not accepted within ~2 s → error, so it didn't happen).
+* `TapWriter` / `TapReader`: one ring (2^17 samples, stereo + MIDI) per tapped node, any number of readers, lock-free, no
+  allocation or system call on the audio thread.
+* **Timing**: hosts run tracks in any order and some ahead of time, so a reader delivers the signal delayed by exactly
+  D = max (both sides' maximum block size, `rack:link_latency`). Both sides are aligned by the host's sample position;
+  a changed offset is taken only when several blocks confirm it. Missing data fades to silence. States: active, waiting
+  (no data), late (too late for D). Offline a reader waits up to ~20 ms per block. Different sample rates: waiting.
 
 ## 6. Catalog (Source/catalog, Scanner/)
 
@@ -409,7 +460,14 @@ Optional trailing `id:N` targets window N instead of the focused one where it ma
 | bypass | [all \| none \| id:N] | toggle bypass of focused / bypass all / un-bypass all |
 | mix | 0..100 [id:N] | wet % |
 | gain | dB [id:N] | output trim |
-| routing | serial \| parallel \| workspaces \| next | engine routing (stored in the project state) |
+| routing | serial \| parallel \| workspaces \| wired \| next \| prev | engine routing (stored in the project state); next / prev cycle in this order |
+| wire | FROM TO [audio \| sidechain \| midi] | add a wire (default audio); nodes: in, sc, out, id:N, focused, or @RACK/NODE in another rack (7.5); separated by spaces or commas |
+| unwire | FROM TO [audio \| sidechain \| midi \| all] | remove the wires between two nodes (default all) |
+| wiring | reset \| clear \| arrange | reset: custom wiring = the serial chain; clear: no wires at all; arrange: forget the node positions |
+| wiring | set WIRES\|none, restore MODE [WIRES], place NODE X Y\|auto [NODE X Y ...], lane N\|auto | for the wiring editor: the whole wiring as text (`in>id:3:audio @…/id:2>id:3:sidechain`), wiring + routing mode (undo), a node's position, the rack's place in the "All tracks" view |
+| on | @RACK DISPATCHER ARGS | run a dispatcher in another rack (7.5) |
+| rackname | [TEXT] | the rack's own name; nothing = automatic |
+| showplugin | id:N [HWND] | show a plugin's editor: in the TileRack editor if it is open, else as a pop-out (8.11) above that window; → listeners' uiCommand |
 | chainmove | +1 \| -1 \| N [id:N] | move in chain by delta |
 | chainorder | id,id,... | full order (from the rack panel) |
 | chainfocus | +1 \| -1 | focus next/previous plugin in chain order |
@@ -418,7 +476,10 @@ Optional trailing `id:N` targets window N instead of the focused one where it ma
 | reload | | ConfigManager::reload |
 | rescan | | catalog full rescan |
 | notify | text | post an info notification |
-| exec | launcher \| help \| rack \| config \| scan \| ... | `scan` = rescan; everything else → listeners' uiCommand ("exec", arg) |
+| exec | launcher \| help \| rack \| wiring \| config \| scan \| ... | `scan` = rescan; everything else → listeners' uiCommand ("exec", arg) |
+
+`wire`, `unwire` and `wiring` edit through `editWiring` (7.3), so they switch the routing to wired. An unknown node, a
+missing port, a loop, an existing wire (`wire`) or no matching wire (`unwire`) → error notification, no change.
 
 Anything else → `wm.dispatch`; if the WM doesn't know it → listeners' `uiCommand (dispatcher, args)`; if nobody
 handles it → error notification "Unknown dispatcher 'x'". Errors from the WM → error notification.
@@ -431,11 +492,27 @@ after the focused plugin if insertAfterFocused, else end) → macros.pluginsChan
 windowAdded, layoutChanged, chainChanged → success notification "Loaded <name>". Slow instantiation is expected.
 closeWindow per header order.
 
+**Wiring.** `editWiring (fn)` hands fn a copy of the effective wiring; if fn returns true the result becomes the custom
+wiring, the routing becomes wired and listeners get one chainChanged. An edit in a classic mode therefore starts from
+what is heard. While a custom wiring exists, in whatever routing mode, the session keeps it complete:
+* Loading (`rack:auto_wire`, default true): the plugin is spliced in after the plugin it follows in the chain and takes
+  over its outgoing audio wires; without such a predecessor or such wires it goes between everything that fed `out` and
+  `out`. An instrument is only added to `out`. MIDI from the predecessor if it produces MIDI, else from `in`; sidechain
+  from `sc` if the host feeds one. auto_wire = false: it arrives without wires; in wired mode the "Loaded"
+  notification says so.
+* Closing (also a missing placeholder): what fed the plugin is wired to what it fed. The closed-plugin ring keeps its
+  wires, those bridge wires and its node position; `reopenclosed` restores the wires whose other end still exists and
+  removes the bridges they replace.
+* closeAllWindows and setState start without a custom wiring; the routing mode stays wired after closeAllWindows.
+* `getWiringSnapshot` / `restoreWiringSnapshot` (routing + custom wiring) are for undo in the editor.
+
 ### 7.4 State
 `juce::ValueTree ("TILERACK")` → XML → `copyXmlToBinary`. Attributes: version=1, variant (fx|instrument),
 editorW, editorH, routing. Children: the WM tree, `<CHAIN order="..."/>`, `<PLUGINS>` with one
 `<PLUGIN window=.. bypass mix gain>` holding the PluginDescription XML and `<STATE>` base64 of the plugin state, the
-MacroBank tree. Missing plugins keep their saved description + state + settings and are written back unchanged.
+MacroBank tree; `<WIRING><WIRE from="in" to="id:3" type="audio"/>…</WIRING>` if there is a custom wiring (whatever the
+routing); `<WIRENODES><NODE ref="id:3" x=.. y=../>…` for the node positions of the wiring editor. States without these
+two load as before, impossible wires are dropped. Missing plugins keep their saved description + state + settings and are written back unchanged.
 setState: closeAllWindows, restore WM, instantiate every plugin (failures → missing placeholders, one summary error
 notification), restore engine order/routing, macros, then windowAdded for all + layoutChanged + chainChanged. Windows
 in the WM tree without a PLUGIN entry are closed. Unknown/newer versions: best effort, never crash on garbage input.
@@ -443,6 +520,29 @@ in the WM tree without a PLUGIN entry are closed. Unknown/newer versions: best e
 read as 1). A newer format loads best effort with a warning toast; an older one is converted by `migrateState` first.
 The processor wraps it in `<TILERACKPLUGIN version="1" mix output>` with the session state base64 in `<SESSION>`.
 `Tests/unit/session/LegacyStates.h` holds frozen states written by earlier builds: they must keep loading.
+
+### 7.5 Linked racks (`session/LinkedRacks.h`, `session/SessionLink.*`)
+All instances of a project know each other (5.5) while `rack:link` is on. The processor calls `startLink`; a session
+without it is on its own.
+* **Identity**: a random 64 bit id, saved with the project (`<LINK>`, with the own name and the lane). A duplicated track
+  gets a new id and also answers to the old one, unless that rack is there. An instance in use that loads a state keeps
+  its id. Name for display: `rackname`, else the host's track name (`updateTrackProperties`, also the colour), else
+  "Rack N". RACK in a dispatcher is an id or a unique name in any case, `@"Drum Bus"/id:2` with spaces.
+* **Snapshot**: every rack publishes itself (`RackInfo`: name, colour, routing, nodes, latencies, effective and custom
+  wiring, states of its incoming wires), collected, never while a state is restored. `getLinkedRacks()` = all racks
+  including this one, by lane, then by when they joined; `linkChanged` → listeners.
+* **Commands**: `dispatchTo (rack, line, reply)` and `on`. Allowed in another rack: wire, unwire, wiring, routing, bypass,
+  mix, gain, load, killactive / closewindow with id:N, reopenclosed, rackname, showplugin. They act like the same
+  line typed there; errors go back to the sender.
+* **Cross wires** (source `@RACK/NODE`) belong to the receiving rack: its wiring, its project state. With a remote TO,
+  `wire` / `unwire` are forwarded there. The sending rack taps exactly the nodes others listen to. States: active,
+  waiting, late, missing, loop, off. A closed source plugin or rack leaves the wire in place, silent; reopening
+  reconnects it. In a classic routing mode stored cross wires are neither heard nor tapped.
+* **Loops** through several racks are refused (`LinkGraph`). If one arises anyway (two edits at once, a loaded project),
+  every rack works out the same victim: of the loop's cross wires, what the receiver with the highest id takes from
+  that node is silenced until the loop is gone.
+* The processor reports an infinite tail while cross wires come in and tells the host that the project changed
+  (`onProjectChanged`) after edits of the wiring, the name or by another rack.
 
 ---------------------------------------------------------------------------------------------------------------------
 
@@ -528,9 +628,11 @@ Translucent `barBackground` strip (top or bottom per config) over the wallpaper;
 workspaces (pills for 1..max(5, highest occupied, active); active = gradient-filled pill with dark text; occupied =
 text + small dot; empty = textFaint; special "S" pill when occupied (accent outline when visible); click → workspace N;
 wheel → e±1) · window (instrument/plugin icon + focused title bold + manufacturer dim; "desktop" when none) · chain
-(`IN › Pro-Q 4 › Pro-C 3 › OUT` for serial, `IN ⇉ 3 parallel ⇉ OUT`, per-workspace `ws1: 2 › ws2: 1`; bypassed names
+(`IN › Pro-Q 4 › Pro-C 3 › OUT` for serial, `IN ⇉ 3 parallel ⇉ OUT`, per-workspace `ws1: 2 › ws2: 1`, wired
+`IN ⇢ 3 wired ⇢ OUT`, or `2/3 wired` if a plugin has no wires, the tooltip names it; click → `exec wiring`; bypassed names
 dimmed with a strike line; focused one accent; click a name → `focuswindow id:N`; overflow "+N") · routing (icon +
-label, click → `routing next`) · layout (dwindle/master icon, click → `setlayout toggle`) · latency ("12.4 ms", tooltip
+label, click → `routing next`; with other racks in the project also "3 racks", narrow "3": click → `exec wiring project`,
+the tooltip lists them) · layout (dwindle/master icon, click → `setlayout toggle`) · latency ("12.4 ms", tooltip
 samples) · cpu ("cpu 3%") · tempo ("♩ 128.0", "▶" when playing) · scan (only while scanning: "scan 37/180") · buttons
 (+ launcher, rack, gear config, ? help). Hover = surfaceHover. Refresh timer 10 Hz for live values.
 
@@ -546,14 +648,20 @@ its own 2 px active-gradient border inside its bounds.
   /Shift+Enter/Ctrl+Enter/Tab/Ctrl+F/Escape as in the header. Scan progress / "No plugins yet — press Ctrl+R to scan".
   Enter → `dispatch ("load", identifier)` with the exact name (or the description's createIdentifierString) — the
   session resolves it via findPlugin.
+  `exec launcher @RACK [query]`: a strip below the header names the target rack (track colour, plugin count); Enter, with
+  or without modifiers, loads into that rack (`dispatchTo`) and goes on to `exec wiring project`. The launcher follows the rack if it is
+  renamed; if it isn't there or the name isn't unique the strip says so and nothing is loaded. Commands run here.
 * Help: "Keybinds" title, grouped two-column list (combo pill + description from the dispatcher), mouse binds, config
   file path; scrollable; Escape closes. An "About" footer button (or `exec help about`) switches to the About view:
   version, copyright and the AGPL "Appropriate Legal Notices" (licence, no warranty, where the source is, JUCE / VST3
   SDK credits, Steinberg trademark) from `Source/AppInfo.{h,cpp}`.
-* Rack panel (~760 x 70% height): routing segmented control, totals (latency, load), rows in chain order: drag grip
+* Rack panel (~760 x 70% height): routing segmented control (Serial, Parallel, Workspaces, Wired; segments as wide as
+  their labels), a "Wiring…" button (or W) → `exec wiring`, one line describing the mode (wired: the list order doesn't
+  change the sound), totals (latency, load), rows in chain order: drag grip
   (drag to reorder → `chainorder`), index, name (click → focuswindow), workspace badge, bypass toggle, mix slider,
   gain slider, latency; macros section: mapped macros with clear buttons + "Learn" button (`learn`) + hint text.
   Refreshes on chainChanged (the editor forwards) and a 4 Hz timer.
+* Wiring editor: 8.10.
 * Config panel (~80% of the desktop): `juce::CodeEditorComponent` + a custom `CodeTokeniser` (comments, section
   names, keys, `$variables`, numbers, colours, keywords like bind/animation); header with file path and buttons Save
   (Ctrl+S), Revert, Open externally; footer listing parse errors/warnings of the CURRENT text (debounced 300 ms).
@@ -580,6 +688,54 @@ colour background, "Config error (line N): message  (+K more)"; click → `exec 
 Our machine runs at 100 %. Follow JUCE's own patterns (8.1) so 125-200 % work too; never mix physical and logical
 coordinates; content components inside surfaces use the theme sizes directly (JUCE scales per peer).
 
+### 8.10 Wiring editor (`ui/WiringPanel.cpp`, `exec wiring`, ALT + N)
+An overlay panel (~92 % of the desktop) that shows the effective wiring (5.2) as a graph and edits it through
+`RackSession::editWiring` (7.3), so the first edit in a classic mode switches to wired. Geometry, auto-layout, wire
+routing and the view maths are pure functions in `ui/WiringLayout.*` (canvas units, 1 unit = 1 px at 100 %).
+* Nodes: IN, SIDECHAIN (FX variant), OUT and one box per plugin or missing placeholder. Inputs on the left edge, outputs
+  on the right: audio = filled circle, sidechain = ring, MIDI = small square. Nodes without a saved position are placed
+  by the auto-layout. The first node drag saves the positions of all nodes with the project (WIRENODES, 7.4), Arrange
+  forgets them.
+* Wire drag: from any port, either direction. Legal ports are highlighted; the wire takes the port under the mouse, else
+  the nearest legal one within 28 px, else the matching port of the node under the mouse. A refused drop shows
+  `canConnect`'s reason in the status line. From an input with exactly one wire the drag picks that wire up (Ctrl: starts
+  another one): dropped on a port it is re-plugged, on empty canvas removed.
+* Node drag: moves the node and snaps level with a neighbour. A plugin without audio wires dropped on an audio wire is
+  spliced into it.
+* Click selects a wire or node; double-click removes a wire / shows a plugin (`focuswindow id:N`, closes the panel); a
+  click on the bypass dot toggles bypass. Context menus: wire (Disconnect), port (Connect to ▸, Disconnect from ▸,
+  Disconnect all), node (Bypass, Show plugin, Disconnect, Close plugin), canvas (Add plugin, Undo, Redo, Arrange, Fit).
+* View: drag empty canvas or the middle button = pan, wheel / Shift+wheel = scroll, Ctrl+wheel = zoom 40..160 %. Opens
+  fitted to all nodes.
+* Header: routing mode selector, Add plugin, Arrange, Fit, Reset (one chain in rack order; only in
+  wired mode). Below 470 px content height header and mode selector share one row. A status line above the
+  footer describes what is hovered, selected or dragged, and warns when nothing is wired to OUT.
+* Keys: Del / Backspace remove (a node: disconnect, never close), Ctrl+Z, Ctrl+Shift+Z / Ctrl+Y undo / redo (100 steps;
+  also node moves, Arrange, Reset and the mode selector; dropped when a plugin is added or closed), Tab / Shift+Tab select, Enter show plugin, B bypass, F fit, A arrange,
+  Escape cancels a drag or closes the menu (`OverlayPanel::wantsEscapeKey`), else closes the panel.
+* **All tracks** (switch in the header, key T, `exec wiring project`, ALT + SHIFT + N; `exec wiring` takes the
+  view shown last, kept while the instance lives, `exec wiring rack` this rack; `exec wiring project` closes the panel if that view is
+  shown already): every linked rack (7.5) as a lane, stacked, with the track's name, colour, routing, plugin count and latency and its own
+  IN … OUT graph. All of the above works in every lane; other racks are edited with `dispatchTo`, shown at once and
+  taken back if the rack refuses. Lane title: drag = reorder (`wiring lane`), chevron = collapse, double-click = rename
+  (`rackname`), "+" = `exec launcher @RACK`, menu (routing, reset, arrange).
+  Undo covers wires, routing and node positions of all lanes, not their order, names or collapsing.
+* Cross wires run from any output, here also from OUT, to an input in another lane. Hover shows both ends and the
+  added latency; waiting, late, missing and loop are marked at the wire. "This rack" shows incoming ones as source chips at the left
+  edge and outgoing ones as a mark at the port. Double-click on another rack's plugin → `showplugin` there (8.11).
+
+### 8.11 Pop-outs (`ui/PopoutWindows.*`, `showplugin`)
+A hosted plugin's editor in a native window, for when this instance's TileRack editor is closed. Owned by the processor.
+* Each window is a FrameContent (8.3) without title and group bar, so fit, content scale, scroll strips, natural size and its
+  restoring are the same. Title "Pro-Q 4 — Drums"; opens at the natural size (at most the screen); resizable if the
+  plugin is; follows a plugin that resizes itself. One per plugin: asked again, it comes to the front.
+* Owner (GWLP_HWNDPARENT) = the top-level window of the HWND in the command, so it stays above it. Windows destroys
+  it with its owner: `PeerDestroyGuard` saves the plugin's view and the pop-out is closed properly right after. First place:
+  the middle of the owner, further ones shifted; later where it was when it closed (kept while the instance lives).
+* A plugin can have one editor only: opening the TileRack editor closes all pop-outs, and while it is open `showplugin`
+  focuses the plugin there, closes the overlay and brings that window to the front (an error if the host has hidden it).
+  They also close with the plugin and the instance.
+
 ---------------------------------------------------------------------------------------------------------------------
 
 ## 9. Processor, editor, harness (integration)
@@ -591,19 +747,21 @@ coordinates; content components inside surfaces use the theme sizes directly (JU
 * processBlock: denormals off; clear extra outputs; stereo working copy for mono layouts (preallocated in
   prepareToPlay); master dry copy delayed by the total latency (delay line with 2 s capacity allocated in
   prepareToPlay); session.process; mix + output gain (smoothed). setLatencySamples on prepare and from
-  session.onLatencyChanged (message thread). Tail = max of hosted plugins' tails (cached on chain changes).
+  session.onLatencyChanged (message thread). Tail = max of hosted plugins' tails (cached on chain changes), infinite while
+  wires from other racks come in.
 * Editor: default 1600 x 900 (or the saved size), resizable with a corner, limits 720x420 .. 7680x4320, stores its
   size in the session. Children: DesktopView (fills), Bar (top/bottom strip), NotificationLayer, OverlayHost. Theme
   from the config (rebuilt on configChanged). Session listener → forwards (8.x). On first show: start a catalog scan
   if it never scanned ("Scanning plugins… (first run)" notification); `session.runExecOnceIfNeeded()` shortly after.
-  `runDispatcher`: exec launcher|help|rack|config → overlays, exec scan → rescan, togglebar, closeoverlay; else
+  `runDispatcher`: exec launcher|help|rack|wiring|config → overlays, exec scan → rescan, togglebar, closeoverlay; else
   session.dispatch.
 * Demo / screenshot harness (`ui/DemoScript.{h,cpp}`, owned by the editor; dev builds only: CMake option
   `TILERACK_DEV_TOOLS` (default ON) - release builds (OFF) compile it, the fit traces and the `*ForTesting` hooks out;
   the test runners always have them): if the environment variable
   `TILERACK_DEMO` names a script file, run it line by line after the editor is visible: `load <name>`,
   `loadfloat <name>`, `dispatch <dispatcher> [args]`, `wait <ms>`, `settle` (wait until no animation, max 3 s),
-  `size <w> <h>` (resize the editor/top-level window), `overlay launcher [query] | help | rack | config | close`,
+  `size <w> <h>` (resize the editor/top-level window), `overlay launcher [query] | help | rack | wiring | config | close`,
+  `wiredrag <node>:<port> -> <node>:<port>` and `wiremove <node> <dx> <dy>` (real mouse drags in the wiring editor; nodes of other racks as `Drums/Pro-Q 4:out`),
   `shot <file.png>` (`native::captureWindowOnScreen` of the top-level window, saved in `TILERACK_DEMO_OUT` or next to
   the script), `log <text>` (appends to demo.log), `reset` (close every window — the Standalone restores its last
   state on launch, so demo scripts start with `reset`), `quit` (JUCEApplicationBase::quit if standalone). Unknown

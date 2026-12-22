@@ -221,6 +221,32 @@ struct HostedPlugin::Impl : private juce::AsyncUpdater
         // No (enabled) main audio output: a MIDI effect or an analyser. Its slot passes the audio through unchanged
         // instead of silencing everything behind it.
         audioPassThrough = mainOutChannels == 0;
+
+        if (scChannels > 0)
+            sidechainRefused = false;
+        else if (requestedSidechain > 0)
+            sidechainRefused = true;
+
+        mappingKnown = true;
+    }
+
+    bool supportsSidechain() const
+    {
+        if (scChannels > 0)
+            return true;
+
+        // Only layouts with a main input and output are ever negotiated with a sidechain (see negotiateBuses).
+        return ! sidechainRefused && instance->getBusCount (true) >= 2 && hasMainInput() && hasMainOutput();
+    }
+
+    bool hasMainInput() const
+    {
+        return mappingKnown ? mainInChannels > 0 : ! instrument;
+    }
+
+    bool hasMainOutput() const
+    {
+        return mappingKnown ? mainOutChannels > 0 : instance->getBusCount (false) > 0;
     }
 
     //==========================================================================
@@ -446,15 +472,20 @@ struct HostedPlugin::Impl : private juce::AsyncUpdater
         // A bypassed slot is transparent for MIDI as well: the plugin keeps running (warm) on a private copy of the
         // events, and whatever it produces is dropped, so the next plugin gets the unmodified input.
         const auto midiBypassed = midiOut && bypassed.load (std::memory_order_relaxed);
+        const auto release = notesToRelease.exchange (false, std::memory_order_relaxed);
         juce::MidiBuffer* pluginMidi = &midiScratch;
 
-        if (midiIn && midiOut && ! midiBypassed)
+        if (midiIn && midiOut && ! midiBypassed && ! release)
         {
             pluginMidi = &midi;
         }
         else
         {
             midiScratch.clear();
+
+            if (midiIn && release)
+                for (int channel = 1; channel <= 16; ++channel)
+                    midiScratch.addEvent (juce::MidiMessage::allNotesOff (channel), 0);
 
             if (midiIn)
                 midiScratch.addEvents (midi, 0, numSamples, 0);
@@ -597,6 +628,8 @@ struct HostedPlugin::Impl : private juce::AsyncUpdater
     bool instrument = false, midiIn = false, midiOut = false;
     bool audioPassThrough = false;   // no main audio output (set by recordMapping)
     bool lastMidiBypassed = false;   // audio thread
+    bool mappingKnown = false;       // recordMapping ran
+    bool sidechainRefused = false;   // asked for a sidechain, but no layout with one was accepted
 
     juce::MemoryBlock lastGoodState;   // message thread: what a crashed instance is saved with
 
@@ -613,6 +646,7 @@ struct HostedPlugin::Impl : private juce::AsyncUpdater
     std::atomic<float> gainDb { 0.0f };
     std::atomic<bool> crashed { false };
     std::atomic<bool> crashGuard { true };
+    std::atomic<bool> notesToRelease { false };
     std::atomic<bool> stateChanged { false };
 
     juce::SmoothedValue<float> mixSmooth { 1.0f }, gainSmooth { 1.0f };
@@ -667,6 +701,8 @@ bool HostedPlugin::stageLatency()                     { return impl->stageLatenc
 void HostedPlugin::commitStagedLatency() noexcept     { impl->commitStagedLatency(); }
 void HostedPlugin::freeRetiredBuffers()               { impl->retired.reset(); }
 
+void HostedPlugin::releaseNotes() noexcept            { impl->notesToRelease = true; }
+
 void HostedPlugin::setBypassed (bool b) noexcept      { impl->bypassed = b; }
 bool HostedPlugin::isBypassed() const noexcept        { return impl->bypassed.load(); }
 void HostedPlugin::setMix (float wet01) noexcept      { impl->mix = juce::jlimit (0.0f, 1.0f, wet01); }
@@ -676,6 +712,10 @@ float HostedPlugin::getGainDb() const noexcept        { return impl->gainDb.load
 bool HostedPlugin::hasCrashed() const noexcept        { return impl->crashed.load(); }
 
 bool HostedPlugin::hasSidechainInput() const noexcept     { return impl->scChannels > 0; }
+bool HostedPlugin::supportsSidechain() const noexcept     { return impl->supportsSidechain(); }
+bool HostedPlugin::hasMainInput() const noexcept          { return impl->hasMainInput(); }
+bool HostedPlugin::hasMainOutput() const noexcept         { return impl->hasMainOutput(); }
+bool HostedPlugin::wasEverPrepared() const noexcept       { return impl->mappingKnown; }
 bool HostedPlugin::isInstrument() const noexcept          { return impl->instrument; }
 int HostedPlugin::getMainInputChannels() const noexcept   { return impl->mainInChannels; }
 int HostedPlugin::getMainOutputChannels() const noexcept  { return impl->mainOutChannels; }

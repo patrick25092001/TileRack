@@ -3,7 +3,9 @@
 
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "ui/PopoutWindows.h"
 
+#include <limits>
 #include <string_view>
 
 namespace
@@ -68,7 +70,7 @@ namespace
 //==============================================================================
 struct TileRackProcessor::Impl : private tr::RackSession::Listener
 {
-    explicit Impl (TileRackProcessor& p) : owner (p)
+    Impl (TileRackProcessor& p, tr::RackSession::InstanceFactory* factoryForTests) : owner (p)
     {
         mixParam = new juce::AudioParameterFloat (juce::ParameterID { "mix", 1 }, "Mix",
                                                   juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 100.0f,
@@ -80,7 +82,7 @@ struct TileRackProcessor::Impl : private tr::RackSession::Listener
         owner.addParameter (outputParam);
 
         macros = std::make_unique<tr::engine::MacroBank> (owner);
-        session = std::make_unique<tr::RackSession> (TileRackProcessor::isInstrumentVariant);
+        session = std::make_unique<tr::RackSession> (TileRackProcessor::isInstrumentVariant, factoryForTests);
         session->setMacroBank (macros.get());
         session->addListener (this);
 
@@ -90,14 +92,26 @@ struct TileRackProcessor::Impl : private tr::RackSession::Listener
             owner.setLatencySamples (samples);
             updateTail();
         };
+
+        // The user edited the wiring, or another rack changed this one: the project has to be saved.
+        session->onProjectChanged = [this]
+        {
+            owner.updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged (true));
+        };
+
+        popouts = std::make_unique<tr::ui::PopoutWindows> (*session);
+        session->startLink();
     }
 
     ~Impl() override
     {
+        popouts.reset();        // the plugins' editors go before the plugins
+
         if (session != nullptr)
         {
             session->removeListener (this);
             session->onLatencyChanged = nullptr;
+            session->onProjectChanged = nullptr;
             session->setMacroBank (nullptr);
         }
 
@@ -356,7 +370,9 @@ struct TileRackProcessor::Impl : private tr::RackSession::Listener
             if (auto* plugin = engine.getPlugin (id))
                 tail = juce::jmax (tail, plugin->getInstance().getTailLengthSeconds());
 
-        tailSeconds.store (juce::jlimit (0.0, 600.0, tail));
+        // While something comes in from another track, silence on this one is no reason for the host to stop processing it.
+        tailSeconds.store (session->hasIncomingCrossWires() ? std::numeric_limits<double>::infinity()
+                                                            : juce::jlimit (0.0, 600.0, tail));
     }
 
     //==========================================================================================================
@@ -403,6 +419,7 @@ struct TileRackProcessor::Impl : private tr::RackSession::Listener
     TileRackProcessor& owner;
     std::unique_ptr<tr::engine::MacroBank> macros;
     std::unique_ptr<tr::RackSession> session;
+    std::unique_ptr<tr::ui::PopoutWindows> popouts;
     juce::AudioParameterFloat* mixParam = nullptr;
     juce::AudioParameterFloat* outputParam = nullptr;
 
@@ -419,7 +436,7 @@ struct TileRackProcessor::Impl : private tr::RackSession::Listener
 };
 
 //==============================================================================
-TileRackProcessor::TileRackProcessor()
+TileRackProcessor::TileRackProcessor (tr::RackSession::InstanceFactory* factoryForTests)
     : AudioProcessor (BusesProperties()
                      #if TILERACK_INSTRUMENT
                        .withOutput ("Output", juce::AudioChannelSet::stereo(), true)
@@ -430,7 +447,7 @@ TileRackProcessor::TileRackProcessor()
                      #endif
                      )
 {
-    impl = std::make_unique<Impl> (*this);
+    impl = std::make_unique<Impl> (*this, factoryForTests);
 }
 
 TileRackProcessor::~TileRackProcessor()
@@ -514,8 +531,16 @@ void TileRackProcessor::setStateInformation (const void* data, int sizeInBytes)
     impl->setState (data, sizeInBytes);
 }
 
+void TileRackProcessor::updateTrackProperties (const TrackProperties& properties)
+{
+    impl->session->setTrackProperties (properties.name, properties.colourARGB.has_value()
+                                                            ? std::optional (juce::Colour (*properties.colourARGB))
+                                                            : std::nullopt);
+}
+
 tr::RackSession& TileRackProcessor::getSession() noexcept          { return *impl->session; }
 tr::engine::MacroBank& TileRackProcessor::getMacroBank() noexcept  { return *impl->macros; }
+tr::ui::PopoutWindows& TileRackProcessor::getPopouts() noexcept    { return *impl->popouts; }
 
 //==============================================================================
 // Not compiled into the test runners' entry points (they never call it), but defined for the plugin wrappers.

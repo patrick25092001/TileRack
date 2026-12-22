@@ -56,16 +56,35 @@ juce::Image captureWindowOnScreen (juce::Component& component);
 /** Brings the top-level window containing 'component' to the foreground (demo harness). */
 void bringToForeground (juce::Component& component);
 
+/** The top-level window that contains 'hwnd' (possibly of another process), nullptr if there is no such window. */
+void* topLevelWindowOf (void* hwnd);
+
+/** Where that window is on the screen, in logical coordinates. Empty if it is gone. */
+juce::Rectangle<int> getWindowBounds (void* hwnd);
+
+/** Makes a top-level window owned by another one (possibly of another process): it stays above it, is minimised with
+    it, and Windows destroys it together with its owner (see PeerDestroyGuard). Doesn't activate anything. */
+void setOwnerWindow (juce::Component& window, void* owner);
+void* getOwnerWindow (juce::Component& window);
+
+/** The user can see the window the component is in (false: the host has hidden it). */
+bool isWindowVisible (juce::Component&);
+
+/** For a window the user asked for: shows the top-level window containing 'component' above the others and activates
+    it. Unlike bringToForeground it leaves the window's always-on-top state alone. */
+void activateWindow (juce::Component& component);
+
 /** Keeps the native surfaces (and the hosted plugin views inside them) alive when the window of a component's peer
     is destroyed before the component is. A VST3 host closing TileRack's editor first destroys the wrapper's window
     (DestroyWindow takes every child window with it) and deletes the editor only afterwards; the plugin views would
     then be gone before IPlugView::removed(). On WM_DESTROY of that window, the child windows of this module's JUCE
     peers are hidden and un-parented, so their owners can still tear them down in the right order (or re-parent them
-    when the component gets a new peer). Follows the component's peer by itself. No-op elsewhere. */
+    when the component gets a new peer). Follows the component's peer by itself. No-op elsewhere.
+    onDestroy: called at the end of that, inside WM_DESTROY (don't delete the component there). */
 class PeerDestroyGuard
 {
 public:
-    explicit PeerDestroyGuard (juce::Component&);
+    explicit PeerDestroyGuard (juce::Component&, std::function<void()> onDestroy = {});
     ~PeerDestroyGuard();
 
 private:

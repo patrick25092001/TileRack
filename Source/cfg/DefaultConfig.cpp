@@ -252,6 +252,7 @@ rack {
     #   serial     - one chain, left to right in chain order
     #   parallel   - every plugin gets the input, outputs are latency-aligned and summed
     #   workspaces - one serial chain per workspace, the chains run in parallel
+    #   wired      - your own wires, drawn in the wiring editor (ALT + N)
     routing = serial
 
     # hyprbars-style title bars (name, latency, bypass/float/fullscreen/close buttons)
@@ -270,6 +271,18 @@ rack {
 
     # new plugins go right after the focused one in the chain (false = end of the chain)
     insert_after_focused = true
+
+    # once you have your own wiring, a new plugin is spliced in after the one it follows
+    # (false = it arrives without wires)
+    auto_wire = true
+
+    # all TileRack instances in the project know each other: see every rack in the wiring editor
+    # and wire plugins across tracks (false = this rack keeps to itself)
+    link = true
+
+    # least delay of wires between racks, in samples (0 = automatic: one audio block)
+    # raise it if the wiring editor shows such a wire as "late"
+    link_latency = 0
 
     # extra VST3 folders, separated by ; (C:\Program Files\Common Files\VST3 is always scanned)
     # scan_paths = D:\VST3; ~/Plugins
@@ -297,7 +310,9 @@ rack {
 #   workspaces  workspace pills (click to switch, scroll to cycle)
 #   window      focused plugin name + manufacturer
 #   chain       the signal chain: IN > Pro-Q 4 > Pro-C 3 > OUT (click a name to focus it)
-#   routing     serial / parallel / workspaces (click to cycle)
+#               (with your own wiring: how many plugins are wired, click to open the editor)
+#   routing     serial / parallel / workspaces / wired (click to cycle), and how many racks the
+#               project has, if there are more (click to see them all in the wiring editor)
 #   layout      dwindle / master of this workspace (click to toggle)
 #   latency     total latency in ms     cpu     load of the hosted plugins
 #   tempo       host tempo + play state scan     plugin scan progress (only while scanning)
@@ -351,10 +366,13 @@ const char* const keybindings = R"conf(
 #   binde = repeats while held, bindm = mouse drag, unbind = MODS, KEY removes a bind
 #   ALT + H (or ALT + F1) shows every bind.
 
-# launcher (wofi-like), rack, help, config
+# launcher (wofi-like), rack, wiring editor, help, config
 bind = $mainMod, RETURN, exec, launcher
 bind = $mainMod, D, exec, launcher
 bind = $mainMod, R, exec, rack
+bind = $mainMod, N, exec, wiring
+# the wiring editor with the racks of all tracks
+bind = $mainMod SHIFT, N, exec, wiring project
 bind = $mainMod, H, exec, help
 bind = $mainMod, F1, exec, help
 bind = $mainMod, C, exec, config

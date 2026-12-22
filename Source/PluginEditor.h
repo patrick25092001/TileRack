@@ -24,7 +24,7 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
 
     //== used by the demo harness and overlays ==================================================================
-    /** Routes a dispatcher: UI dispatchers (exec launcher|help|rack|config|scan, togglebar, closeoverlay) here,
+    /** Routes a dispatcher: UI dispatchers (exec launcher|help|rack|wiring|config|scan, togglebar, closeoverlay) here,
         everything else to the session. */
     bool runDispatcher (const juce::String& dispatcher, const juce::String& args);
     void openOverlay (const juce::String& name, const juce::String& argument = {});   // launcher|help|rack|config

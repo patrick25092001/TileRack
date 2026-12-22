@@ -4,6 +4,7 @@
 #pragma once
 
 // The waybar-like status bar (docs/SPEC.md 8.5): translucent strip over the wallpaper with rounded module "islands".
+// With other racks in the project the routing module also says how many there are.
 // Modules (config bar:modules_left/center/right): workspaces, window, chain, routing, layout, latency, cpu, tempo,
 // scan, buttons. Lightweight component (frames never overlap it except fullscreen 0).
 
@@ -24,6 +25,8 @@ public:
     void setTheme (const Theme&, const cfg::Config&);
     /** Workspaces / focused window / chain changed. Cheap; repaints. */
     void refresh();
+    /** The racks of the project changed (RackSession::Listener::linkChanged, often): read with the next poll. */
+    void racksChanged();
 
     /** workspace N, exec launcher|rack|config|help, routing next, setlayout toggle, focuswindow <id> ... */
     std::function<void (const juce::String& dispatcher, const juce::String& args)> onDispatch;

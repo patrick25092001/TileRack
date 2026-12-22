@@ -264,7 +264,11 @@ TEST_CASE ("session/dispatch routing: names, next/prev, errors")
     CHECK (rig.session->dispatch ("routing", "next"));
     CHECK (rig.engine().getRouting() == Routing::workspaces);
     CHECK (rig.session->dispatch ("routing", "next"));
+    CHECK (rig.engine().getRouting() == Routing::wired);
+    CHECK (rig.session->dispatch ("routing", "next"));
     CHECK (rig.engine().getRouting() == Routing::serial);
+    CHECK (rig.session->dispatch ("routing", "prev"));
+    CHECK (rig.engine().getRouting() == Routing::wired);
     CHECK (rig.session->dispatch ("routing", "prev"));
     CHECK (rig.engine().getRouting() == Routing::workspaces);
     CHECK (rig.session->dispatch ("routing", "Serial"));
@@ -274,6 +278,7 @@ TEST_CASE ("session/dispatch routing: names, next/prev, errors")
     CHECK (rig.session->dispatch ("routing", "diagonal"));
     CHECK (rig.engine().getRouting() == Routing::serial);
     CHECK_EQ (rig.rec.countNotes (Notification::Kind::error, "routing"), 1);
+    CHECK (rig.rec.lastNoteText().contains ("wired"));
 }
 
 TEST_CASE ("session/new sessions start with the config's routing")

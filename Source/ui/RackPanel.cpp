@@ -1053,7 +1053,7 @@ private:
 };
 
 //==============================================================================
-/** Serial | Parallel | Workspaces segmented control. */
+/** Serial | Parallel | Workspaces | Wired segmented control. The segments are as wide as their labels need. */
 class RoutingSelector final : public juce::Component
 {
 public:
@@ -1064,6 +1064,16 @@ public:
     }
 
     std::function<void (engine::Routing)> onSelect;
+
+    int getIdealWidth() const
+    {
+        auto w = 0.0f;
+
+        for (int i = 0; i < numSegments; ++i)
+            w += contentWidth (i, true) + 26.0f;
+
+        return juce::roundToInt (w);
+    }
 
     void setRouting (engine::Routing r)
     {
@@ -1085,8 +1095,9 @@ public:
         g.drawRoundedRectangle (b, radius, 1.0f);
 
         const auto mouse = getMouseXYRelative();
+        const auto withIcons = getWidth() >= getIdealWidth() - numSegments * 14;
 
-        for (int i = 0; i < 3; ++i)
+        for (int i = 0; i < numSegments; ++i)
         {
             const auto seg = segment (i);
             const auto active = (int) routing == i;
@@ -1107,21 +1118,21 @@ public:
                 g.fillRoundedRectangle (pill, pill.getHeight() * 0.5f);
             }
 
-            static const char* const labels[] { "Serial", "Parallel", "Workspaces" };
-            static const Icon icons[] { Icon::serial, Icon::parallel, Icon::workspaces };
+            static const Icon icons[] { Icon::serial, Icon::parallel, Icon::workspaces, Icon::wired };
 
             const auto font = theme.font (12.5f, active);
-            const auto label = juce::String (labels[i]);
-            const auto contentW = 16.0f + 7.0f + textWidth (font, label);
-            auto x = seg.getCentreX() - contentW * 0.5f;
+            auto x = juce::jmax (seg.getX() + 4.0f, seg.getCentreX() - contentWidth (i, withIcons) * 0.5f);
             const auto ink = active ? theme.accent : (over ? theme.text : theme.textDim);
 
-            drawIcon (g, icons[i], { x, seg.getCentreY() - 8.0f, 16.0f, 16.0f }, ink, 1.6f);
-            x += 23.0f;
+            if (withIcons)
+            {
+                drawIcon (g, icons[i], { x, seg.getCentreY() - 8.0f, 16.0f, 16.0f }, ink, 1.6f);
+                x += 23.0f;
+            }
 
             g.setFont (font);
             g.setColour (ink);
-            g.drawText (label, juce::Rectangle<float> (x, seg.getY(), seg.getRight() - x, seg.getHeight()),
+            g.drawText (labels[i], juce::Rectangle<float> (x, seg.getY(), seg.getRight() - x, seg.getHeight()),
                         juce::Justification::centredLeft, false);
         }
     }
@@ -1131,7 +1142,7 @@ public:
         if (e.mouseWasDraggedSinceMouseDown())
             return;
 
-        for (int i = 0; i < 3; ++i)
+        for (int i = 0; i < numSegments; ++i)
             if (segment (i).contains (e.position) && onSelect)
                 onSelect ((engine::Routing) i);
     }
@@ -1140,9 +1151,27 @@ private:
     juce::Rectangle<float> segment (int i) const
     {
         const auto b = getLocalBounds().toFloat();
-        const auto w = b.getWidth() / 3.0f;
-        return { b.getX() + w * (float) i, b.getY(), w, b.getHeight() };
+        auto before = 0.0f, total = 0.0f;
+
+        for (int k = 0; k < numSegments; ++k)
+        {
+            const auto w = contentWidth (k, true) + 26.0f;
+            before += k < i ? w : 0.0f;
+            total += w;
+        }
+
+        const auto scale = b.getWidth() / total;
+        return { b.getX() + before * scale, b.getY(), (contentWidth (i, true) + 26.0f) * scale, b.getHeight() };
     }
+
+    /** With the bold font of the active segment, so that the segments don't move when the mode changes. */
+    float contentWidth (int i, bool withIcon) const
+    {
+        return textWidth (theme.font (12.5f, true), labels[i]) + (withIcon ? 23.0f : 0.0f);
+    }
+
+    static constexpr int numSegments = 4;
+    static constexpr const char* labels[numSegments] { "Serial", "Parallel", "Workspaces", "Wired" };
 
     Theme theme;
     engine::Routing routing = engine::Routing::serial;
@@ -1155,12 +1184,15 @@ class RackPanel final : public PanelBase,
 {
 public:
     RackPanel (RackSession& s, const Theme& t)
-        : PanelBase (s, t), routingSelector (t), content (t, *this)
+        : PanelBase (s, t), routingSelector (t), wiringButton (t, utf8 ("Wiring\xe2\x80\xa6"), Icon::wired), content (t, *this)
     {
         setWantsKeyboardFocus (true);
 
         addAndMakeVisible (routingSelector);
         routingSelector.onSelect = [this] (engine::Routing r) { run ("routing", engine::toString (r)); refresh(); };
+
+        addAndMakeVisible (wiringButton);
+        wiringButton.onClick = [this] { runAndClose ("exec", "wiring"); };
 
         content.sessionPtr = &session;
         content.runDispatcher = [this] (const juce::String& d, const juce::String& a) { run (d, a); refresh(); };
@@ -1213,8 +1245,11 @@ public:
         footerArea = area.removeFromBottom (34);
 
         auto routingRow = area.removeFromTop (46).reduced (18, 6);
-        routingSelector.setBounds (routingRow.removeFromLeft (juce::jmin (380, routingRow.getWidth())));
-        routingInfoArea = routingRow.withTrimmedLeft (14);
+        const auto buttonW = wiringButton.getIdealWidth();
+        wiringButton.setBounds (routingRow.removeFromRight (buttonW).withSizeKeepingCentre (buttonW, 28));
+        routingRow.removeFromRight (12);
+        routingSelector.setBounds (routingRow.removeFromLeft (juce::jmin (routingSelector.getIdealWidth(), routingRow.getWidth())));
+        routingInfoArea = area.removeFromTop (20).reduced (22, 0);
 
         columnHeaderArea = area.removeFromTop (24).reduced (12, 0);
         listArea = area.reduced (12, 2);
@@ -1269,6 +1304,7 @@ public:
             case engine::Routing::serial:     info = utf8 ("IN \xe2\x80\xba each plugin in order \xe2\x80\xba OUT"); break;
             case engine::Routing::parallel:   info = "every plugin gets the input; outputs summed"; break;
             case engine::Routing::workspaces: info = "one serial chain per workspace; chains summed"; break;
+            case engine::Routing::wired:      info = "along your own wires; the order of this list doesn't change the sound"; break;
         }
 
         const auto infoFont = theme.font (11.5f);
@@ -1302,7 +1338,7 @@ public:
 
         drawKeyHints (g, theme, footerArea.reduced (18, 0).toFloat(),
                       { { "Up/Down", "select" }, { "Space", "bypass" }, { "Enter", "focus" },
-                        { "Ctrl+Up/Down", "move" }, { "Tab", "routing" }, { "L", "learn" }, { "Esc", "close" } });
+                        { "Ctrl+Up/Down", "move" }, { "Tab", "routing" }, { "L", "learn" }, { "Esc", "close" }, { "W", "wiring" } });
     }
 
     bool keyPressed (const juce::KeyPress& key) override
@@ -1366,6 +1402,12 @@ public:
         if (! mods.isAnyModifierKeyDown() && juce::CharacterFunctions::toLowerCase ((juce::juce_wchar) code) == 'l')
         {
             content.learnButton.triggerClick();
+            return true;
+        }
+
+        if (! mods.isAnyModifierKeyDown() && juce::CharacterFunctions::toLowerCase ((juce::juce_wchar) code) == 'w')
+        {
+            runAndClose ("exec", "wiring");
             return true;
         }
 
@@ -1528,6 +1570,7 @@ private:
     void windowAboutToClose (wm::WindowId) override {}
 
     RoutingSelector routingSelector;
+    FlatButton wiringButton;
     RackContent content;
     juce::Viewport viewport;
 

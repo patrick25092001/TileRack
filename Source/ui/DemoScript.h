@@ -9,7 +9,7 @@
 //   # comment                       reset                      (close every window)
 //   load <plugin name>              loadfloat <plugin name>    (wait for a running scan if the plugin isn't known yet)
 //   dispatch <dispatcher> [args]    wait <ms>                  settle   (until no animation runs, max 3 s)
-//   size <w> <h>                    overlay launcher [query] | help | rack | config | close
+//   size <w> <h>                    overlay launcher [query] | help | rack | wiring | config | close
 //   key <MODS+KEY> [repeat <n>]     type <text>                (real keyboard input via SendInput -> tests the hook;
 //                                   "repeat n" holds the key for n key-downs = n - 1 auto-repeats, one per tick)
 //   wheel <x> <y> up|down [n] [MODS]  n real wheel notches over x,y (one per tick) with MODS held
@@ -20,6 +20,11 @@
 //                                   every move), release; MODS (e.g. ALT or CTRL+ALT) are held during the drag.
 //                                   "hold" keeps the button (and MODS) down -> take a shot mid-drag, then
 //   release [right] [MODS]          releases them.     Splits: drag across a gap; drag & drop: drag a title bar.
+//   wiredrag <node>:<port> -> <node>:<port> [hold]    (while the wiring editor is open) real mouse drag from port to
+//                                   port. node: in, sc, out or part of a plugin's title; port: in, sidechain, midiin,
+//                                   out, midiout. "-> empty" drops the wire in the canvas' top left corner (for the view
+//                                   of one rack). <track>/<node> is a node of another track, e.g. Drums/Pro-Q 4:out.
+//   wiremove <node> <dx> <dy> [hold]  drags a node by that many px (in the wiring editor)
 //   shot <name.png>                 log <text>                 quit
 //   shotnow <name.png>              capture immediately (no 350 ms delay, no re-focus): mid-animation frames
 //   fitinfo                         log the fit state of every visible frame
@@ -60,6 +65,10 @@ private:
     juce::String nextCommand() const;       // command word of the next non-comment line after lineIndex
     void log (const juce::String& text);
     bool takeScreenshot (const juce::String& name);
+    /** Real mouse input: press at 'from', move to 'to' in steps, release unless 'hold' (points local to the component). */
+    void queueDrag (juce::Component&, juce::Point<int> from, juce::Point<int> to, bool right, bool hold, int mods);
+    /** Pixel positions of "wiredrag" / "wiremove" (false: logs what is wrong). */
+    bool runWiringDrag (const juce::String& command, const juce::String& args);
 
     TileRackEditor& editor;
     RackSession& session;

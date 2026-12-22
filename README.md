@@ -9,8 +9,9 @@ windows the way the Hyprland tiling window manager arranges application windows:
 tile, the layout splits automatically, and you drive everything from the keyboard
 (`ALT` + key), with workspaces, a scratchpad, tabbed groups, floating and fullscreen windows, a bar, a launcher and
 a hot-reloaded `hyprland.conf`-style config file. Underneath it is a regular plugin rack: the hosted plugins run as
-a serial chain, in parallel, or as one chain per workspace, with latency compensation, per-plugin bypass / mix /
-gain, sidechain and MIDI forwarding, and 64 macro parameters your DAW can automate.
+a serial chain, in parallel, as one chain per workspace, or along wires you draw yourself - also from one track of the
+project to another - with latency compensation, per-plugin bypass / mix / gain, sidechain and MIDI forwarding, and 64
+macro parameters your DAW can automate.
 
 ![TileRack with four plugins tiled by the dwindle layout](docs/images/tiled-dwindle.png)
 
@@ -50,6 +51,10 @@ TileRack is free software under the GNU Affero General Public License v3.0 or la
 - **Launcher** (wofi-like): fuzzy plugin search with recents, favourites and filters; `>` runs any command.
 - **Bar** (waybar-like): workspaces, focused plugin, the signal chain, routing, layout, latency, CPU load, host
   tempo, scan progress and buttons.
+- **Wiring editor**: every plugin is a box with ports; drag wires between them for parallel branches, sidechains
+  between plugins and MIDI routing. See [Wiring](#wiring).
+- **Linked tracks**: the TileRack instances of a project know each other. One window shows the plugins of all of them,
+  and wires can run from a plugin on one track to a plugin on another. See [Wiring between tracks](#wiring-between-tracks).
 - **Rack panel**: chain order (drag to reorder), routing, per-plugin bypass / mix / gain / latency, macros.
 - **Config file** in Hyprland syntax, hot reloaded by every open instance, with a built-in editor (syntax
   highlighting, live error list) and a red error banner that names the line.
@@ -59,7 +64,7 @@ TileRack is free software under the GNU Affero General Public License v3.0 or la
 - **Out-of-process plugin scanning** (a crashing plugin cannot take your DAW down while it is being scanned) and a
   **crash guard** that switches off a plugin that crashes while processing audio.
 - **Everything is saved with your project**: plugins and their state, layout, workspaces, groups, chain order,
-  routing, macro mappings and the window size. Plugins that are missing on another machine keep their settings.
+  routing, wiring, macro mappings and the window size. Plugins that are missing on another machine keep their settings.
 
 ## Requirements
 
@@ -69,17 +74,18 @@ TileRack is free software under the GNU Affero General Public License v3.0 or la
 - The UI font is Cascadia Mono (part of Windows 11); without it TileRack uses Consolas. Change it with
   `rack:font`.
 
-**What has been tested.** TileRack 1.0.0 was tested with the Standalone app on Windows 11 (including real keyboard
-and mouse input and third-party VST3 plugins), with its automated test suite, and with pluginval (Tracktion's
-plugin validator) at strictness level 10 on both VST3 plugins. It is expected to
-work in any VST3 host on Windows - for example Ableton Live, FL Studio, Cubase, Nuendo, REAPER, Bitwig Studio and
-Studio One - but these DAWs were **not** individually tested for this release. Reports are welcome.
+**What has been tested.** TileRack 1.1.0 was tested on Windows 11 with its automated test suite, which also loads both
+VST3 plugins into one process the way a DAW does and wires them to each other, and with pluginval (Tracktion's plugin
+validator) at strictness level 10 on both. The Standalone app was tested by hand, with third-party VST3 plugins, for
+1.0.0. TileRack is expected to work in any VST3 host on Windows - for example Ableton Live, FL Studio, Cubase, Nuendo,
+REAPER, Bitwig Studio and Studio One - but these DAWs were **not** individually tested for this release. Reports are
+welcome.
 
 ## Installation
 
 ### Installer (recommended)
 
-1. Download `TileRack-1.0.0-Setup-x64.exe` (and, if you want to check it, `SHA256SUMS.txt`).
+1. Download `TileRack-1.1.0-Setup-x64.exe` (and, if you want to check it, `SHA256SUMS.txt`).
 2. Run it. Setup needs administrator rights because VST3 plugins live in a system folder. It installs:
    - `TileRack.vst3` and `TileRack Instrument.vst3` into `C:\Program Files\Common Files\VST3`
    - the Standalone app (`TileRack.exe` and `TileRackScanner.exe`), `README.md`, `LICENSE` and
@@ -95,7 +101,7 @@ protected your PC" (unknown publisher). Click **More info**, then **Run anyway**
 it from. To verify the download, compare its checksum with `SHA256SUMS.txt`:
 
 ```powershell
-Get-FileHash .\TileRack-1.0.0-Setup-x64.exe -Algorithm SHA256
+Get-FileHash .\TileRack-1.1.0-Setup-x64.exe -Algorithm SHA256
 ```
 
 **A DAW that has TileRack loaded** while you install an update: Setup offers to close it first (save your project
@@ -104,15 +110,19 @@ before you continue). A silent install (`/SILENT` or `/VERYSILENT`, e.g. from a 
 Windows restarts:
 
 ```powershell
-.\TileRack-1.0.0-Setup-x64.exe /VERYSILENT /NOCLOSEAPPLICATIONS /NORESTART
+.\TileRack-1.1.0-Setup-x64.exe /VERYSILENT /NOCLOSEAPPLICATIONS /NORESTART
 ```
+
+**Upgrading from 1.0.0**: run the new Setup, it replaces the old version. Projects and settings stay as they are. Your
+`tilerack.conf` is not changed either, so add the two new keys yourself, see [Wiring](#wiring). A project that uses wires
+needs 1.1.0 on every computer: 1.0.0 opens it without them, and loses them when it saves.
 
 Uninstall from Windows Settings > Apps (or the Start-menu entry). Your settings in `%APPDATA%\TileRack` (one folder
 per Windows user) are kept; delete that folder yourself if you no longer need them.
 
 ### Manual installation (zip)
 
-`TileRack-1.0.0-VST3-x64.zip` contains the two `.vst3` bundles. Copy `TileRack.vst3` and
+`TileRack-1.1.0-VST3-x64.zip` contains the two `.vst3` bundles. Copy `TileRack.vst3` and
 `TileRack Instrument.vst3` (whole folders) into `C:\Program Files\Common Files\VST3` (needs administrator rights)
 or into any other folder your DAW scans for VST3 plugins, then rescan in your DAW. Keep each bundle intact: the
 plugin scanner (`TileRackScanner.exe`) lives inside it, next to the plugin binary.
@@ -157,6 +167,8 @@ This is the complete default set from the default `tilerack.conf`. Every bind ca
 | `ALT + RETURN` | Open / close the launcher | `exec, launcher` |
 | `ALT + D` | Open / close the launcher | `exec, launcher` |
 | `ALT + R` | Open / close the rack panel | `exec, rack` |
+| `ALT + N` | Open / close the wiring editor | `exec, wiring` |
+| `ALT + SHIFT + N` | Open the wiring editor with the racks of all tracks | `exec, wiring project` |
 | `ALT + H` | Show all keybinds (help) | `exec, help` |
 | `ALT + F1` | Show all keybinds (help) | `exec, help` |
 | `ALT + C` | Open the config editor | `exec, config` |
@@ -214,7 +226,9 @@ mouse. Set it to `true` for Hyprland's behaviour (`ALT` + drag anywhere). Wheel 
   pseudotile, fullscreen, maximize, move to workspace, chain order, groups, learn a macro, close).
 - **Group tabs**: click a tab above the title bar to switch to it.
 - **Bar**: click a workspace pill to switch (wheel over it cycles), click a plugin name in the chain to focus it,
-  click the routing module to cycle the routing, click the layout module to toggle the layout; the buttons open the
+  click the routing module to cycle the routing, click the chain module in wired mode to open the wiring editor,
+  click "3 racks" (there if the project has several) to see all of them,
+  click the layout module to toggle the layout; the buttons open the
   launcher, rack panel, config and help.
 
 ### Launcher keys
@@ -229,6 +243,9 @@ mouse. Set it to `true` for Hyprland's behaviour (`ALT` + drag anywhere). Wheel 
 | `Ctrl + R` | Rescan all plugins | |
 | `Up` / `Down`, `Page Up` / `Page Down`, `Ctrl + Home` / `End` | Move the selection | Move the selection |
 | `Escape` | Close | Close |
+
+A launcher opened for another rack (`> exec launcher @Drums`) says so below the search field. `Enter`
+then loads the plugin into that rack.
 
 With an empty query the launcher lists your recently used plugins first, then everything A-Z. Type `>` to run any
 dispatcher (for example `> routing parallel`, `> learn 5`, `> mix 50`); the list suggests commands and shows your
@@ -282,7 +299,8 @@ floating window on top of both.*
 
 *The rack panel (`ALT + R`): routing, total latency and CPU load, one row per plugin in chain order (drag grip,
 workspace, bypass, mix, gain, latency) and the macros - here two parameters mapped to Macro 1 and 2. Keys: `Up` /
-`Down` select, `Space` bypass, `Enter` focus, `Ctrl + Up` / `Down` move, `Tab` routing, `L` learn.*
+`Down` select, `Space` bypass, `Enter` focus, `Ctrl + Up` / `Down` move, `Tab` routing, `L` learn, `W` wiring
+editor. (The picture is from 1.0.0, without the Wired mode and the Wiring button.)*
 
 **Routing** (bar module, rack panel, `routing` dispatcher, default `rack:routing`):
 
@@ -291,8 +309,10 @@ workspace, bypass, mix, gain, latency) and the macros - here two parameters mapp
 | `serial` | One chain: the plugins process one after another in chain order (`IN › Pro-Q › Pro-C › OUT` in the bar). | Sum of the plugins' latencies |
 | `parallel` | Every plugin gets a copy of the input; the outputs are delay-aligned to the slowest plugin and summed (no normalisation). | Largest plugin latency |
 | `workspaces` | One serial chain per workspace; the chains run in parallel, delay-aligned and summed. | Largest chain latency |
+| `wired` | Your own wires, see [Wiring](#wiring). Every wire is delay-aligned. | Longest path to the output |
 
-- **Chain order** is independent of the tile layout: reorder by dragging rows in the rack panel, with
+- **Chain order** is independent of the tile layout (and doesn't change the sound in wired mode): reorder by dragging
+  rows in the rack panel, with
   `ALT + ,` / `ALT + .`, or from the title-bar menu. New plugins go right after the focused one
   (`rack:insert_after_focused`).
 - **Per plugin**: bypass (a short crossfade; a bypassed plugin keeps processing in the background so its latency
@@ -303,11 +323,104 @@ workspace, bypass, mix, gain, latency) and the macros - here two parameters mapp
 - **TileRack's own parameters**: **Mix** (0-100 %, dry signal latency-compensated) and **Output** (-24 to +24 dB)
   for the whole rack, followed by the 64 macros.
 - **Sidechain**: the effect has a sidechain input (disabled until you route something to it in your DAW). It is
-  forwarded to every hosted plugin that has a sidechain input.
+  forwarded to every hosted plugin that has a sidechain input (in wired mode: where you wire it).
 - **MIDI**: incoming MIDI is passed to the hosted plugins that accept MIDI; a plugin that produces MIDI passes its
   output on. Use **TileRack Instrument** on MIDI tracks to play hosted synths (the instrument has no audio input;
   in serial routing the synth's output then runs through the effects after it in the chain).
 - **Transport**: tempo, play state and position are passed to the hosted plugins; the bar shows the tempo.
+
+### Wiring
+
+The wiring editor shows the rack as a graph: `IN`, `OUT`, the host's `SIDECHAIN` (effect only) and a box for every
+plugin, with inputs on the left and outputs on the right. Audio ports are filled circles, sidechain inputs rings, MIDI
+ports small squares. Open it with `ALT + N`, the **Wiring...** button (or `W`) in the rack panel, a click on the chain
+module of the bar in wired mode, or `> exec wiring` in the launcher.
+
+![The wiring editor with parallel branches, a sidechain and a MIDI wire](docs/images/wiring.png)
+
+*The wiring editor: two branches run into one compressor, a synth feeds its sidechain (dashed), and an arpeggiator plays
+the synth over MIDI (thin line). The mouse is on "Ducker", so its wires are highlighted. The plugin
+at the bottom is not wired yet.*
+
+**Your config file is from an older version?** TileRack never changes an existing `tilerack.conf`, so keys are missing
+there. Add the lines you don't have yet (`ALT + C`):
+
+```ini
+bind = $mainMod, N, exec, wiring
+bind = $mainMod SHIFT, N, exec, wiring project
+```
+
+| Gesture | Action |
+|---|---|
+| Drag from a port to another port, or onto a plugin | Connect them. An audio output on a sidechain input makes a sidechain wire |
+| Drag from an input that has one wire | Pull that wire out: drop it on another port to re-plug it, on empty canvas to remove it. Hold `Ctrl` to start a second wire instead |
+| Click a wire, then `Delete`; or double-click it | Remove the wire |
+| Drop an unwired plugin onto an audio wire | Insert it there |
+| Drag a box | Move it (positions are saved with the project) |
+| Double-click a box, or select it and press `Enter` | Close the editor and focus that plugin |
+| Right-click a box, port or wire | Menu (bypass, show plugin, disconnect, close plugin; on a port also a list of what it can connect to) |
+| Drag empty canvas, wheel / `Ctrl + wheel` | Pan / zoom |
+| `Ctrl + Z` / `Ctrl + Shift + Z` | Undo / redo (until a plugin is loaded or closed) |
+| `F`, `A`, `B`, `Tab`, `Escape` | Fit the view, arrange the boxes, bypass the selected plugin, select the next box, close |
+
+- In `serial`, `parallel` and `workspaces` mode the editor shows what the mode amounts to. The first change you make
+  turns that into your own wiring and switches the routing to `wired`. Your wiring is kept when you switch to another
+  mode and back.
+- Several wires into one input are summed, one output can feed any number of inputs. Loops are refused.
+- Only what reaches `OUT` is heard: with nothing wired into `OUT` the rack is silent.
+- A new plugin is spliced in after the plugin it follows in the chain (`rack:auto_wire`); closing a plugin connects its
+  neighbours, so the signal path doesn't break.
+- Any plugin can feed the sidechain input of another one, also when your DAW sends TileRack no sidechain.
+- The same with commands: `wire id:1 id:2 sidechain`, `unwire in id:2`, `wiring reset`, see
+  [Dispatchers](#dispatchers).
+
+### Wiring between tracks
+
+All TileRack instances of a project (effect and instrument, on any track) find each other by themselves. Open the wiring
+editor and switch it to **All tracks** (key `T`), press `ALT + SHIFT + N`, or click "3 racks" in the bar. Every rack is a
+lane with its track's name and colour, its plugins and its wiring. It doesn't matter in which instance you do this.
+`ALT + N` opens the view you used last.
+
+![Three tracks in one wiring editor, with wires between them](docs/images/wiring-tracks.png)
+
+*Three tracks in one window. The drums' equalizer feeds the sidechain of the compressor on the bass (orange, dashed); a
+wire between tracks has the colour of the track it comes from.*
+
+| Gesture | Action |
+|---|---|
+| Drag from an output to an input in another lane | Wire the two tracks: audio, sidechain or MIDI. Also from a rack's `OUT`, for its finished sound |
+| Everything from the table above, in any lane | Edit that rack as if its own window were open: wires, boxes, bypass, close, undo |
+| Double-click a plugin of another rack | Open its editor: in that rack's TileRack window if it is open, else in a window of its own |
+| `+` in a lane's title | Load a plugin into that rack |
+| Drag a lane's title / click its arrow / double-click its title | Reorder / collapse / rename |
+
+Plugins can't be dragged to another track, only wired to it. Undo covers wires, routing, and where the boxes are, in every
+lane, but not the order, names and collapsing of the lanes.
+
+**This rack** shows only the rack you are in. What comes in from other tracks appears there as small boxes at the left.
+
+A window opened for a plugin of another rack belongs to the window you opened it from and closes with it, and also when
+you open that rack's own TileRack window (a plugin can have only one editor at a time).
+
+**What to expect**
+
+- A wire from another track adds at least one audio block of latency to the track that receives it (the larger of both
+  tracks' block sizes). TileRack reports it to your DAW and delays the rest of that rack to match, so everything stays in time.
+- A track that is frozen, disabled or not rendered (when you bounce another track on its own, for example) sends
+  nothing. The wire is silent until it runs again.
+- If a wire is shown as "late", the DAW renders the tracks too far apart in time. Raise `rack:link_latency`, for example
+  to `2048`.
+- Put TileRack first on a track if other plugins there have latency: it can't know about the delay of the plugins before it.
+- Several projects open in one DAW count as one: their racks see each other.
+- Both tracks need the same sample rate.
+- The wires are saved with the track that receives them. If the plugin at the other end is closed, the wire stays, silent;
+  `reopenclosed` in that rack reconnects it.
+- A new rack takes its name from the track, if your DAW passes it on, else it is called "Rack 1", "Rack 2" and so on.
+  `rackname Drums` gives it a name of its own.
+- `rack:link = false` in the config switches all of this off.
+
+The same with commands: `wire @Drums/id:2 id:1 sidechain` connects plugin 2 of the rack "Drums" to plugin 1 of this one,
+`on @Drums bypass id:2` runs a command there. Names with spaces go in quotes: `@"Drum Bus"/out`.
 
 ### Macros
 
@@ -403,11 +516,14 @@ Values are those of the default file.
 | | `disable_hyprland_logo = false`, `disable_splash_rendering = false` | Hide the logo and hints on an empty workspace |
 | `group` | `auto_group = true` | New plugins join the focused group as tabs |
 | | `groupbar { enabled = true, height = 22, col.active = rgb(33ccff), col.inactive = rgb(45475a) }` | Tab bar of groups |
-| `rack` | `routing = serial` | `serial`, `parallel` or `workspaces` for new sessions |
+| `rack` | `routing = serial` | `serial`, `parallel`, `workspaces` or `wired` for new sessions |
 | | `titlebars = true`, `titlebar_height = 26` | Title bars with name, latency and buttons |
 | | `fit = auto` | `auto`, `resize`, `center` or `scale` |
 | | `auto_pseudo = true` | Fixed-size editors start pseudotiled |
 | | `insert_after_focused = true` | New plugins go after the focused one in the chain (false = at the end) |
+| | `auto_wire = true` | Once you have your own wiring, a new plugin is spliced in after the one it follows (false = it arrives without wires) |
+| | `link = true` | The TileRack instances of the project know each other, see [Wiring between tracks](#wiring-between-tracks) (false = this one keeps to itself) |
+| | `link_latency = 0` | Least delay of wires between tracks in samples (0 = automatic, up to 65536) |
 | | `scan_paths =` | Extra VST3 folders, separated by `;` (`C:\Program Files\Common Files\VST3` is always scanned) |
 | | `scan_timeout = 60` | Seconds a plugin may take to scan before it is marked as failed |
 | | `crash_guard = true` | Switch off a plugin that crashes instead of taking the DAW down |
@@ -442,12 +558,18 @@ Usable in binds, `exec-once` and the launcher's `>` mode. Where it makes sense, 
 
 | Dispatcher | Arguments |
 |---|---|
-| `exec` | `launcher [query]`, `help [about]`, `rack`, `config`, `scan` |
+| `exec` | `launcher [@RACK] [query]`, `help [about]`, `rack`, `wiring [project]`, `config`, `scan` |
 | `load`, `loadfloat` | plugin name (fuzzy) |
 | `killactive` / `closewindow`, `reopenclosed` | |
 | `bypass` | (none) = toggle the focused plugin, `all`, `none` |
 | `mix`, `gain` | `0..100` (%), dB |
-| `routing` | `serial`, `parallel`, `workspaces`, `next` |
+| `routing` | `serial`, `parallel`, `workspaces`, `wired`, `next`, `prev` |
+| `wire` | `FROM TO [audio \| sidechain \| midi]` (default `audio`); `FROM` / `TO` are `in`, `sc` (the host's sidechain), `out`, `id:N` or `focused`, in another rack `@RACK/id:N` and so on |
+| `unwire` | `FROM TO [audio \| sidechain \| midi \| all]` (default `all`) |
+| `wiring` | `reset` (one serial chain), `clear` (no wires), `arrange` (forget where the boxes were put) |
+| `on` | `@RACK DISPATCHER ARGS`: run it in another rack, by name or id. Possible with `wire`, `unwire`, `wiring`, `routing`, `bypass`, `mix`, `gain`, `load`, `closewindow id:N`, `reopenclosed`, `rackname`, `showplugin` |
+| `rackname` | a name for this rack, or nothing (use the track's name) |
+| `showplugin` | `id:N`: show the plugin's editor, in a window of its own if TileRack's window is closed |
 | `chainmove`, `chainfocus` | `+1`, `-1` (chainmove: any number of places) |
 | `learn`, `unmap` | macro `1..64` (learn: optional, or `cancel`) |
 | `reload`, `rescan`, `notify <text>`, `togglebar`, `closeoverlay` | |
@@ -549,8 +671,9 @@ build folder needs a few GB of disk space. The outputs:
 
 The test suite needs no extra tools and never touches your settings in `%APPDATA%\TileRack` (it writes to
 `test-output` next to the exe and to a temporary folder). It ends with a summary line; `0 failed` and exit code 0
-mean success. The two `integration/vst3` tests load kiloHearts kHs Gain and FabFilter Pro-Q 4 from the VST3 folder
-and report SKIP when those aren't installed. Lines that hosted plugins print to the console (for example Pro-Q 4's
+mean success. The two `integration/vst3` tests load kiloHearts kHs Gain and FabFilter Pro-Q 4 from the VST3 folder, the
+`integration/link` tests load the two built TileRack bundles like a DAW and kHs Gain, kHs Filter and Faturator into
+them; they report SKIP when something isn't installed or built. Lines that hosted plugins print to the console (for example Pro-Q 4's
 `Thrift: ... TPipe::open`) are harmless. `--filter <text>` runs only matching tests, `--list` lists them.
 
 CMake options: `TILERACK_DEV_TOOLS` (default `ON`: the demo / screenshot harness and other test hooks are compiled

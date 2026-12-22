@@ -63,6 +63,13 @@ public:
     //== capabilities (valid after prepare) =====================================================================
     bool hasSidechainInput() const noexcept;    // a sidechain bus was enabled by the negotiation
     bool isInstrument() const noexcept;         // no main audio input (or described as an instrument)
+    /** The plugin has a sidechain bus that prepare (..., sidechainChannels > 0) can enable, whether or not it is
+        enabled now. Before the first prepare a guess; false once the plugin has refused to enable it. */
+    bool supportsSidechain() const noexcept;
+    /** Before the first prepare a guess (the bus layout isn't negotiated yet). */
+    bool hasMainInput() const noexcept;
+    bool hasMainOutput() const noexcept;
+    bool wasEverPrepared() const noexcept;
     int getMainInputChannels() const noexcept;  // negotiated main bus widths (0 = no/disabled main input)
     int getMainOutputChannels() const noexcept;
     int getSidechainChannels() const noexcept;
@@ -77,6 +84,10 @@ public:
         the audio through unchanged (latency 0). */
     void process (juce::AudioBuffer<float>& io, const juce::AudioBuffer<float>* sidechain,
                   juce::MidiBuffer& midi, bool isNonRealtime) noexcept;
+
+    /** Any thread: the next process() call starts with all-notes-off for this plugin (not passed on to the next one),
+        because what played its notes doesn't reach it any more. */
+    void releaseNotes() noexcept;
 
     //== state (message thread) =================================================================================
     /** The plugin's state. A plugin that crashed is not asked again: the last state it returned or was given is used

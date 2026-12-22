@@ -8,6 +8,7 @@
 #endif
 #include "ui/EmbeddedSurface.h"
 #include "ui/NativeWindowing.h"
+#include "ui/PopoutWindows.h"
 
 namespace
 {
@@ -61,6 +62,7 @@ struct TileRackEditor::Impl : private tr::RackSession::Listener,
         overlay.onClosed = [this] { overlayClosed(); };
 
         applyTheme();
+        processor.getPopouts().setEditorOpen (true);    // a plugin has one editor only: the frames get them now
         session.addListener (this);
         desktop.syncAllWindows();
 
@@ -155,9 +157,18 @@ struct TileRackEditor::Impl : private tr::RackSession::Listener,
             const auto command = arg.upToFirstOccurrenceOf (" ", false, false).toLowerCase();
             const auto rest = arg.fromFirstOccurrenceOf (" ", false, false).trim();
 
-            if (command == "launcher" || command == "help" || command == "rack" || command == "config")
+            if (command == "launcher" || command == "help" || command == "rack" || command == "wiring"
+                 || command == "config")
             {
-                if (overlay.isOpen() && overlay.getOpenName() == command && rest.isEmpty())
+                const auto isOpen = overlay.isOpen() && overlay.getOpenName() == command;
+
+                if (isOpen && command == "wiring" && rest.isNotEmpty() && overlay.getPanel() != nullptr)
+                {
+                    // This rack <-> all tracks; the view that is open already closes, like every other overlay.
+                    if (! tr::ui::showWiringView (*overlay.getPanel(), rest))
+                        closeOverlay();
+                }
+                else if (isOpen && rest.isEmpty())
                     closeOverlay();
                 else
                     openOverlay (command, rest);
@@ -195,6 +206,7 @@ struct TileRackEditor::Impl : private tr::RackSession::Listener,
         if (name == "launcher")     panel = tr::ui::createLauncherPanel (session, theme, argument);
         else if (name == "help")    panel = tr::ui::createHelpPanel (session, theme, argument);
         else if (name == "rack")    panel = tr::ui::createRackPanel (session, theme);
+        else if (name == "wiring")  panel = tr::ui::createWiringPanel (session, theme, argument);
         else if (name == "config")  panel = tr::ui::createConfigPanel (session, theme);
 
         if (panel == nullptr)
@@ -267,14 +279,34 @@ struct TileRackEditor::Impl : private tr::RackSession::Listener,
         notifications.post (n);
     }
 
+    void linkChanged() override                            { bar.racksChanged(); }
+
     void configChanged() override
     {
         applyTheme();
         layout();
     }
 
+    /** showplugin, mostly from another rack's wiring editor: the plugin gets the focus here, and this window comes to
+        the front. */
+    bool showPlugin (const juce::String& args)
+    {
+        const auto request = tr::ui::PopoutWindows::parseRequest (args);
+
+        if (! request.has_value() || ! tr::ui::native::isWindowVisible (editor))
+            return false;
+
+        closeOverlay();
+        session.dispatch ("focuswindow", "id:" + juce::String ((juce::int64) request->id));
+        processor.getPopouts().bringToFront (editor);
+        return true;
+    }
+
     bool uiCommand (const juce::String& dispatcher, const juce::String& args) override
     {
+        if (dispatcher == "showplugin")
+            return showPlugin (args);
+
         return handleUiCommand (dispatcher, args);
     }
 
@@ -333,6 +365,9 @@ struct TileRackEditor::Impl : private tr::RackSession::Listener,
         // Hiding the overlay is safe here (OverlayHost destroys the panel asynchronously).
         if (overlayOpen && vk == kEscapeKey && mods == 0)
         {
+            if (overlay.getPanel()->wantsEscapeKey())
+                return false;
+
             closeOverlay();
             return true;
         }
@@ -482,7 +517,9 @@ TileRackEditor::TileRackEditor (TileRackProcessor& p)
 
 TileRackEditor::~TileRackEditor()
 {
+    auto& popouts = impl->processor.getPopouts();
     impl.reset();
+    popouts.setEditorOpen (false);      // the frames are gone
 }
 
 void TileRackEditor::paint (juce::Graphics& g)
@@ -501,6 +538,11 @@ bool TileRackEditor::keyPressed (const juce::KeyPress& key)
     // On Windows the input hook sees keys first; this only runs for keys nobody bound.
     if (key == juce::KeyPress::escapeKey && impl->overlay.isOpen())
     {
+        auto* panel = impl->overlay.getPanel();
+
+        if (panel->wantsEscapeKey())
+            return panel->keyPressed (key);
+
         closeOverlay();
         return true;
     }

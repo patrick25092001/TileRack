@@ -4,6 +4,8 @@
 #include "DemoScript.h"
 #include "FrameContent.h"
 #include "NativeWindowing.h"
+#include "Overlays.h"
+#include "WiringPanel.h"
 #include "../PluginEditor.h"
 #include "../cfg/KeyNames.h"
 #include "../session/RackSession.h"
@@ -371,6 +373,123 @@ juce::String DemoScript::nextCommand() const
     return {};
 }
 
+void DemoScript::queueDrag (juce::Component& component, juce::Point<int> from, juce::Point<int> to, bool right, bool hold, int mods)
+{
+   #if JUCE_WINDOWS
+    constexpr int steps = 14;
+
+    const auto moveTo = [safe = juce::Component::SafePointer<juce::Component> (&component)] (juce::Point<int> p)
+    {
+        if (safe != nullptr)
+            moveMouseTo (safe->localPointToGlobal (p));
+    };
+
+    inputSteps.push_back ([moveTo, from, mods] { modifierKeys (mods, true); moveTo (from); });
+    inputSteps.push_back ([right] { mouseButton (right, true); });
+
+    for (int i = 1; i <= steps; ++i)
+        inputSteps.push_back ([moveTo, p = from + (to - from) * i / steps] { moveTo (p); });
+
+    inputSteps.push_back ([moveTo, to] { moveTo (to); });
+
+    if (! hold)
+    {
+        inputSteps.push_back ([right] { mouseButton (right, false); });
+        inputSteps.push_back ([mods] { modifierKeys (mods, false); });
+    }
+   #else
+    juce::ignoreUnused (component, from, to, right, hold, mods);
+   #endif
+}
+
+bool DemoScript::runWiringDrag (const juce::String& command, const juce::String& args)
+{
+    using namespace wiring;
+
+    const auto fail = [&] (const juce::String& why)
+    {
+        log ("ERROR " + command + " " + args + ": " + why);
+        return false;
+    };
+
+    auto* panel = dynamic_cast<WiringPanelProbe*> (editor.getOverlayHost().getPanel());
+
+    if (panel == nullptr)
+        return fail ("the wiring editor isn't open");
+
+    const auto findNode = [&] (const juce::String& name) -> std::optional<NodeRef>
+    {
+        if (const auto ref = engine::parseNodeRef (name))
+            return ref;
+
+        // "Drums/Pro-Q 4", "Drums/out": a node of another track
+        if (const auto track = name.upToFirstOccurrenceOf ("/", false, false); track != name)
+            for (auto& rack : session.getLinkedRacks())
+                if (! rack.isSelf && rack.name.equalsIgnoreCase (track.trim()))
+                {
+                    const auto rest = name.fromFirstOccurrenceOf ("/", false, false).trim();
+
+                    if (const auto ref = engine::parseNodeRef (rest); ref.has_value() && ! ref->isRemote())
+                        return NodeRef::remote (rack.id, *ref);
+
+                    for (auto& n : rack.nodes)
+                        if (n.name.containsIgnoreCase (rest))
+                            return NodeRef::remote (rack.id, n.ref);
+                }
+
+        for (auto id : session.getWindowManager().getWindowIds())
+            if (session.getWindowTitle (id).containsIgnoreCase (name))
+                return NodeRef::plugin (id);
+
+        return std::nullopt;
+    };
+
+    const auto hold = args.endsWithIgnoreCase (" hold");
+    const auto text = hold ? args.dropLastCharacters (5).trim() : args.trim();
+
+    if (command == "wiremove")
+    {
+        const auto parts = juce::StringArray::fromTokens (text, " ", {});
+
+        if (parts.size() < 3)
+            return fail ("expected <node> <dx> <dy>");
+
+        const auto node = findNode (parts.joinIntoString (" ", 0, parts.size() - 2));
+        const auto bounds = node.has_value() ? panel->getNodeBounds (*node) : std::nullopt;
+
+        if (! bounds.has_value())
+            return fail ("no such node");
+
+        // Right of the middle: neither a port nor the bypass button.
+        const auto from = bounds->getRelativePoint (0.6f, 0.6f).roundToInt();
+        queueDrag (panel->getCanvas(), from, from + juce::Point<int> (parts[parts.size() - 2].getIntValue(), parts[parts.size() - 1].getIntValue()),
+                   false, hold, 0);
+        return true;
+    }
+
+    const auto findPort = [&] (const juce::String& where) -> std::optional<juce::Point<int>>
+    {
+        if (where == "empty")
+            return juce::Point<int> (30, 30);
+
+        const auto node = findNode (where.upToLastOccurrenceOf (":", false, false).trim());
+        const auto name = where.fromLastOccurrenceOf (":", false, false).trim().toLowerCase();
+        const auto port = name == "in" ? Port::audioIn : name == "sidechain" ? Port::sidechainIn : name == "midiin" ? Port::midiIn
+                        : name == "midiout" ? Port::midiOut : Port::audioOut;
+        const auto centre = node.has_value() ? panel->getPortCentre ({ *node, port }) : std::nullopt;
+        return centre.has_value() ? std::optional (centre->roundToInt()) : std::nullopt;
+    };
+
+    const auto from = findPort (text.upToFirstOccurrenceOf ("->", false, false).trim());
+    const auto to = findPort (text.fromFirstOccurrenceOf ("->", false, false).trim());
+
+    if (! from.has_value() || ! to.has_value())
+        return fail ("no such port");
+
+    queueDrag (panel->getCanvas(), *from, *to, false, hold, 0);
+    return true;
+}
+
 DemoScript::Step DemoScript::runLine (const juce::String& rawLine)
 {
     const auto line = rawLine.trim();
@@ -522,30 +641,20 @@ DemoScript::Step DemoScript::runLine (const juce::String& rawLine)
             }
         }
 
-        constexpr int steps = 14;
-        auto* ed = &editor;
-
-        inputSteps.push_back ([ed, from, mods] { modifierKeys (mods, true); moveMouseTo (ed->localPointToGlobal (from)); });
-        inputSteps.push_back ([right] { mouseButton (right, true); });
-
-        for (int i = 1; i <= steps; ++i)
-        {
-            const auto p = from + (to - from) * i / steps;
-            inputSteps.push_back ([ed, p] { moveMouseTo (ed->localPointToGlobal (p)); });
-        }
-
-        inputSteps.push_back ([ed, to] { moveMouseTo (ed->localPointToGlobal (to)); });
-
-        if (! hold)
-        {
-            inputSteps.push_back ([right] { mouseButton (right, false); });
-            inputSteps.push_back ([mods] { modifierKeys (mods, false); });
-        }
-
+        queueDrag (editor, from, to, right, hold, mods);
         log ("drag " + rest);
        #else
         log ("ignored on this platform: " + line);
        #endif
+
+        waitUntilMs = now + 50.0;
+        return Step::next;
+    }
+
+    if (command == "wiredrag" || command == "wiremove")
+    {
+        if (runWiringDrag (command, rest))
+            log (line);
 
         waitUntilMs = now + 50.0;
         return Step::next;

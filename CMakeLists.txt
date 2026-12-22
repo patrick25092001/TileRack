@@ -5,7 +5,7 @@ cmake_minimum_required(VERSION 3.22)
 
 # The single source of the version number: the plugins, the Standalone, the scanner's version resource, the About
 # text (generated BuildInfo.h) and tools/release.ps1 all read it from here.
-project(TileRack VERSION 1.0.0 LANGUAGES C CXX)
+project(TileRack VERSION 1.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -237,15 +237,39 @@ if(TILERACK_BUILD_TESTS)
     set(SRC "${TR_SOURCE_DIR}")
     set(UT  "${TR_TESTS_DIR}/unit")
 
+    # A plugin for the integration tests to host, which makes every kind of signal visible at its output. Not shipped.
+    juce_add_plugin(TileRackTestProbe
+        COMPANY_NAME "TileRack"
+        PRODUCT_NAME "TileRack Test Probe"
+        VERSION ${PROJECT_VERSION}
+        IS_SYNTH FALSE
+        NEEDS_MIDI_INPUT TRUE
+        NEEDS_MIDI_OUTPUT FALSE
+        COPY_PLUGIN_AFTER_BUILD FALSE
+        PLUGIN_MANUFACTURER_CODE Tlrk
+        PLUGIN_CODE Tlrp
+        FORMATS VST3
+        BUNDLE_ID com.tilerack.testprobe)
+    target_sources(TileRackTestProbe PRIVATE "${TR_TESTS_DIR}/vst3/TestProbe.cpp")
+    target_compile_definitions(TileRackTestProbe PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
+    target_link_libraries(TileRackTestProbe
+        PRIVATE
+            juce::juce_audio_processors
+        PUBLIC
+            juce::juce_recommended_config_flags
+            juce::juce_recommended_warning_flags)
+
     # Everything.
     tr_add_test_app(TileRackTests GLOBS "${SRC}/*.cpp" "${SRC}/*.h" "${UT}/*.cpp" "${UT}/*.h")
+    add_dependencies(TileRackTests TileRackTestProbe_VST3)
 
     # One area each (plus the header-only/shared bits it needs).
     tr_add_test_app(TRTest_wm      GLOBS "${SRC}/wm/*.cpp" "${UT}/wm/*.cpp")
     tr_add_test_app(TRTest_cfg     GLOBS "${SRC}/cfg/*.cpp" "${SRC}/util/*.cpp" "${UT}/cfg/*.cpp" "${UT}/util/*.cpp")
     tr_add_test_app(TRTest_engine  GLOBS "${SRC}/engine/*.cpp" "${UT}/engine/*.cpp")
     tr_add_test_app(TRTest_catalog GLOBS "${SRC}/catalog/*.cpp" "${SRC}/util/*.cpp" "${SRC}/cfg/Paths.cpp" "${UT}/catalog/*.cpp")
+    tr_add_test_app(TRTest_link    GLOBS "${SRC}/link/*.cpp" "${UT}/link/*.cpp")
     tr_add_test_app(TRTest_session GLOBS
         "${SRC}/session/*.cpp" "${SRC}/wm/*.cpp" "${SRC}/cfg/*.cpp" "${SRC}/engine/*.cpp" "${SRC}/catalog/*.cpp"
-        "${SRC}/util/*.cpp" "${UT}/session/*.cpp")
+        "${SRC}/util/*.cpp" "${SRC}/link/*.cpp" "${UT}/session/*.cpp")
 endif()

@@ -11,7 +11,7 @@
 //
 // Behaviour of processBlock (main buses):
 //   effect      out[c] = in[min (c, numIns - 1)] delayed by 'latency' samples * gain (+ sidechain mean * scGain)
-//   instrument  sine (amplitude 0.25 * gain) at the frequency of the last note-on; a matching note-off stops it
+//   instrument  sine (amplitude 0.25 * gain) at the frequency of the last note-on; a matching note-off or all-notes-off stops it
 //   midiOut     incoming note-on/off are transposed +12 and returned in the MIDI buffer (producesMidi() == true)
 //   crash       crashOnProcess writes through a null pointer (an access violation for the crash guard)
 // Every block is counted and the incoming note-on numbers are recorded (getNotesSeen) for MIDI routing checks.

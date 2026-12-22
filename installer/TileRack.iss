@@ -3,7 +3,7 @@
 ; Copyright (C) 2026 The TileRack authors
 ;
 ; Normally compiled by tools\release.ps1. By hand:
-;   ISCC.exe /DAppVersion=1.0.0 /DStageDir=<stage dir> [/DOutputDir=<dir>] [/DSourceUrl=<url>] installer\TileRack.iss
+;   ISCC.exe /DAppVersion=1.1.0 /DStageDir=<stage dir> [/DOutputDir=<dir>] [/DSourceUrl=<url>] installer\TileRack.iss
 ;
 ; Defines (all given on the ISCC command line):
 ;   AppVersion  required. Numeric x.y.z (also used for the file version info).

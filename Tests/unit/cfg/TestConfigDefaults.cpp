@@ -57,6 +57,11 @@ TEST_CASE ("cfg/defaults/look and feel values")
     CHECK (! c.mouseBindsOverPlugins);
     CHECK_EQ (c.scrollEventDelayMs, 300);
     CHECK_EQ (c.workspaces, 9);
+    CHECK_EQ (c.routing, juce::String ("serial"));
+    CHECK (c.insertAfterFocused);
+    CHECK (c.autoWire);
+    CHECK (c.linkEnabled);
+    CHECK_EQ (c.linkLatency, 0);
     CHECK (c.barEnabled);
     CHECK_EQ (c.modulesCenter.joinIntoString (","), juce::String ("chain"));
     CHECK_EQ (c.variables.at ("$mainMod"), juce::String ("ALT"));
@@ -79,6 +84,8 @@ TEST_CASE ("cfg/defaults/binds from the spec")
     CHECK (hasBind (c, alt, "J", "togglesplit"));
     CHECK (hasBind (c, alt, "B", "bypass"));
     CHECK (hasBind (c, alt, "R", "exec", "rack"));
+    CHECK (hasBind (c, alt, "N", "exec", "wiring"));
+    CHECK (hasBind (c, altShift, "N", "exec", "wiring project"));
     CHECK (hasBind (c, alt, "F1", "exec", "help"));
     CHECK (hasBind (c, alt, "C", "exec", "config"));
     CHECK (hasBind (c, alt, "G", "togglegroup"));
@@ -184,6 +191,9 @@ TEST_CASE ("cfg/defaults/text has the documented examples")
     const auto text = Config::defaultConfigText();
 
     CHECK (text.contains ("$mainMod = ALT"));
+    CHECK (text.contains ("    auto_wire = true"));
+    CHECK (text.contains ("    link = true"));
+    CHECK (text.contains ("    link_latency = 0"));
     CHECK (text.contains ("# windowrule = float, title:^(Spire)$"));
     CHECK (text.contains ("# windowrule = workspace 2 silent, class:^(iZotope)$"));
     CHECK (text.contains ("# exec-once = load FabFilter Pro-Q 4"));

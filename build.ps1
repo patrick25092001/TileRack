@@ -3,6 +3,7 @@
 #   .\build.ps1 -Config Debug
 #   .\build.ps1 -Target TileRack_VST3,TileRackTests
 #   .\build.ps1 -Clean
+# The environment variable TR_JOBS limits the parallel compiler jobs (default: one per CPU thread).
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 The TileRack authors
@@ -35,6 +36,7 @@ if (-not (Test-Path (Join-Path $buildDir 'build.ninja'))) {
 }
 
 $buildArgs = @('--build', $buildDir, '--parallel')
+if ($env:TR_JOBS) { $buildArgs += $env:TR_JOBS }
 # "powershell -File" passes "a,b" as ONE string, so split on commas ourselves.
 $targets = @($Target | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 if ($targets) { $buildArgs += @('--target') + $targets }

@@ -13,11 +13,11 @@
 namespace tr::about
 {
 
-juce::String getVersionString();        // "1.0.0"
-juce::String getProductLine();          // "TileRack 1.0.0"
+juce::String getVersionString();        // "1.1.0"
+juce::String getProductLine();          // "TileRack 1.1.0"
 juce::String getCopyrightLine();        // "Copyright (C) 2026 The TileRack authors"
 juce::String getSourceUrl();            // the configured TILERACK_SOURCE_URL, or empty
-juce::String getSourceArchiveName();    // "TileRack-1.0.0-src.zip" (shipped next to every installer)
+juce::String getSourceArchiveName();    // "TileRack-1.1.0-src.zip" (shipped next to every installer)
 
 struct NoticeSection
 {

@@ -76,6 +76,7 @@ struct Item
 };
 
 constexpr int kHeaderH = 54;
+constexpr int kTargetH = 30;
 constexpr int kFooterH = 34;
 constexpr int kRowH = 34;
 constexpr int kSectionH = 28;
@@ -102,7 +103,10 @@ public:
 
         session.getCatalog().addChangeListener (this);
 
-        search.setText (initialQuery, false);
+        const auto [rack, query] = splitRackArgument (initialQuery);
+        wantedRack = rack;
+        updateTarget();
+        search.setText (query, false);
         search.moveCaretToEnd();
         rebuild (false);
 
@@ -131,6 +135,7 @@ public:
     {
         auto area = getContentArea();
         auto header = area.removeFromTop (kHeaderH);
+        targetArea = showsTarget() ? area.removeFromTop (kTargetH) : juce::Rectangle<int>();
         footerArea = area.removeFromBottom (kFooterH);
         listArea = area.reduced (6, 4);
         headerArea = header;
@@ -158,6 +163,7 @@ public:
         PanelBase::paint (g);
 
         paintHeader (g);
+        paintTarget (g);
         paintList (g);
         paintFooter (g);
     }
@@ -223,6 +229,133 @@ public:
     }
 
 private:
+    //== target rack ============================================================================================
+    // "exec launcher @RACK": plugins are loaded into that rack of the project instead of this one.
+
+    bool hasTarget() const      { return wantedRack.isNotEmpty(); }
+    /** Commands always run here. */
+    bool showsTarget() const    { return hasTarget() && ! isCommandMode(); }
+
+    void updateTarget()
+    {
+        if (! hasTarget())
+            return;
+
+        std::optional<RackInfo> found;
+        const auto id = link::parseInstanceId (wantedRack);
+        auto numNamed = 0;
+
+        for (auto& r : session.getLinkedRacks())
+        {
+            const auto named = ! id.has_value() && r.name.equalsIgnoreCase (wantedRack);
+            const auto meant = id.has_value() && (r.id == *id || std::find (r.formerIds.begin(), r.formerIds.end(), *id)
+                                                                   != r.formerIds.end());
+            numNamed += named ? 1 : 0;
+
+            if (named || (meant && (! found.has_value() || r.id == *id)))
+                found = std::move (r);
+        }
+
+        if (numNamed > 1)
+            found.reset();      // which one?
+
+        juce::String problem;
+
+        if (! found.has_value())
+            problem = numNamed > 1 ? "several racks are called " + wantedRack
+                                   : id.has_value() ? juce::String ("this rack is no longer in the project")
+                                                    : "there is no rack " + wantedRack + " in the project";
+
+        if (found.has_value())
+        {
+            // stays with this rack, whatever it is called later
+            wantedRack = link::toString (found->id);
+
+            if (found->id == link::kNoInstance)
+                wantedRack = found->name;
+        }
+
+        const auto same = target.has_value() == found.has_value() && targetProblem == problem
+                            && (! found.has_value() || (target->name == found->name && target->colour == found->colour
+                                                          && target->getNumPlugins() == found->getNumPlugins()));
+        target = std::move (found);
+        targetProblem = problem;
+
+        if (! same)
+            repaint();
+    }
+
+    void loadIntoTarget (const juce::String& plugin)
+    {
+        updateTarget();
+
+        if (! target.has_value())
+        {
+            session.postNotification ({ Notification::Kind::error, "Not loaded: " + targetProblem, 4000 });
+            return;
+        }
+
+        // Errors come back as notifications. Then on to where the result can be seen.
+        session.dispatchTo (target->id, "load " + plugin);
+        runAndClose ("exec", "wiring project");
+    }
+
+    void paintTarget (juce::Graphics& g)
+    {
+        if (targetArea.isEmpty())
+            return;
+
+        auto r = targetArea.toFloat();
+        const auto ok = target.has_value();
+        const auto colour = ! ok ? theme.error : target->colour.isTransparent() ? theme.accent2 : target->colour.withAlpha (1.0f);
+
+        g.setColour (colour.withAlpha (0.10f));
+        g.fillRect (r);
+        g.setColour (theme.surfaceHover);
+        g.fillRect (r.removeFromBottom (1.0f));
+        g.setColour (colour);
+        g.fillRect (r.removeFromLeft (3.0f));
+
+        r.removeFromLeft (13.0f);
+        r.removeFromRight (16.0f);
+        const auto font = theme.font (12.5f), boldFont = theme.font (12.5f, true);
+
+        if (! ok)
+        {
+            drawIcon (g, Icon::warning, r.removeFromLeft (18.0f).withSizeKeepingCentre (14.0f, 14.0f), theme.error, 1.6f);
+            r.removeFromLeft (12.0f);
+            g.setFont (font);
+            g.setColour (theme.error);
+            g.drawText (ellipsize (font, targetProblem, r.getWidth()), r, juce::Justification::centredLeft, false);
+            return;
+        }
+
+        drawIcon (g, Icon::rack, r.removeFromLeft (18.0f).withSizeKeepingCentre (14.0f, 14.0f), colour, 1.6f);
+        r.removeFromLeft (12.0f);
+
+        const juce::String into ("load into ");
+        g.setFont (font);
+        g.setColour (theme.textDim);
+        g.drawText (into, r.removeFromLeft (textWidth (font, into) + 2.0f), juce::Justification::centredLeft, false);
+
+        const auto count = target->getNumPlugins();
+        const auto info = target->isSelf ? juce::String ("this rack")
+                        : count == 0     ? juce::String ("empty")
+                                         : juce::String (count) + (count == 1 ? " plugin" : " plugins");
+        const auto infoW = textWidth (font, info) + 2.0f;
+
+        if (r.getWidth() > infoW + 120.0f)
+        {
+            g.setColour (theme.textFaint);
+            g.drawText (info, r.removeFromRight (infoW), juce::Justification::centredRight, false);
+            r.removeFromRight (12.0f);
+        }
+
+        g.setFont (boldFont);
+        g.setColour (theme.text);
+        g.drawText (ellipsize (boldFont, target->name, r.getWidth()), r, juce::Justification::centredLeft, false);
+    }
+
     //== model ==================================================================================================
     bool isCommandMode() const
     {
@@ -255,6 +388,7 @@ private:
                 search.grabKeyboardFocus();
         }
 
+        updateTarget();
         const auto status = session.getCatalog().getScanStatus();
 
         if (needsRebuild)
@@ -847,7 +981,9 @@ private:
             {
                 const auto id = item.identifier.isNotEmpty() ? item.identifier : item.desc.name;
 
-                if (ctrl)
+                if (hasTarget() && ! (target.has_value() && target->isSelf))
+                    loadIntoTarget (id);
+                else if (ctrl)
                     runSequenceAndClose ({ { "workspace", "empty" }, { shift ? "loadfloat" : "load", id } });
                 else
                     runAndClose (shift ? "loadfloat" : "load", id);
@@ -1218,6 +1354,8 @@ private:
 
         if (isCommandMode())
             hints = { { "Enter", "run" }, { "Tab", "complete" }, { "Esc", "close" } };
+        else if (hasTarget() && ! (target.has_value() && target->isSelf))
+            hints = { { "Enter", "load" }, { "Ctrl+F", "fav" }, { "Tab", "filter" }, { "Esc", "close" } };
         else
             hints = { { "Enter", "load" }, { "Shift+Enter", "float" }, { "Ctrl+Enter", "new ws" },
                       { "Ctrl+F", "fav" }, { "Tab", "filter" }, { "Esc", "close" } };
@@ -1239,7 +1377,11 @@ private:
     bool needsRebuild = false, wasScanning = false;
     int focusRetries = 0;
 
-    juce::Rectangle<int> headerArea, footerArea, listArea, chipArea, searchIconArea;
+    juce::String wantedRack;                    // as given, then the rack's id; empty = load into this rack
+    std::optional<RackInfo> target;
+    juce::String targetProblem;                 // why there is no target
+
+    juce::Rectangle<int> headerArea, targetArea, footerArea, listArea, chipArea, searchIconArea;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LauncherPanel)
 };
